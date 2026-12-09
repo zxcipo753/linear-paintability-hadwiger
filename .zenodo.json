@@ -34,7 +34,7 @@
       }
     ],
     "publication_date": "2026-12-10",
-    "version": "1.0.0",
+    "version": "2.0.0",
     "resource_type": {
       "id": "publication-preprint"
     },
@@ -49,10 +49,13 @@
         "id": "eng"
       }
     ],
-    "description": "<p>The paint number of a finite simple graph is at most 394.825 times its Hadwiger number h. For graphs excluding K<sub>H</sub> on at most H<sup>6/5</sup> vertices the upper bound is 38.177H when ln H ≥ 140. Every nonempty graph of order at most h<sup>6/5</sup> is 57h-paintable. Permanent graduation records in an adaptive painting game yield an exponential moment bound. Projective-plane incidence and disjoint linkages assemble the resulting local clique models.</p><p>Among graphs excluding K<sub>t+1</sub>, the extremal paint number grows linearly in t, while the extremal Alon–Tarsi number has order t√(ln t). At parameter value z ≥ 4k, both painting and proper correspondence coloring admit an induced k-connected subgraph of parameter at least z − 2k − ⌈k/2⌉ + 1. For every t-fold correspondence cover of a graph excluding K<sub>t+1</sub>, bounded defect is possible with the optimal palette t. For t ≥ 2, a palette of 45t + 74 suffices for bounded clustering.</p>",
+    "description": "<p>Every finite simple graph of Hadwiger number h has chromatic number at most 99.417h, list chromatic number at most 114.047h, and paint number at most 154.150h. For graphs excluding K<sub>H</sub> on at most H<sup>6/5</sup> vertices, the list and paint numbers are at most 18.01H and 32.37H when ln H is at least 870.</p><p>On graphs excluding K<sub>t+1</sub>, the extremal paint and Alon-Tarsi numbers have orders t and t&radic;(ln t), respectively. Connectivity extraction for painting and proper correspondence coloring loses strictly less than 5k/2 at entry 4k. A reserved prefix improves extraction for lists and painting. Every t-fold correspondence cover of a graph excluding K<sub>t+1</sub> admits bounded defect, with t sharp. For t at least two, 45t+74 labels suffice for bounded clustering.</p>",
     "subjects": [
       {
         "subject": "Graph minors"
+      },
+      {
+        "subject": "List coloring"
       },
       {
         "subject": "Online list coloring"
@@ -61,7 +64,38 @@
         "subject": "Correspondence coloring"
       },
       {
+        "subject": "Alon-Tarsi number"
+      },
+      {
         "subject": "Hadwiger number"
+      }
+    ],
+    "additional_descriptions": [
+      {
+        "type": {
+          "id": "other"
+        },
+        "description": "<p>Fractional obstructions locate a dense subgraph in a separator-tree leaf. An exponential moment bound controls the loss of fractional coloring weight where independent samples overlap. A lexicographic odometer separates all required carriers in one procedure, and integral flow assigns their shared vertices. A density of 44H forces a clique minor of order H throughout ln H at most 890. Together these estimates give the uniform coefficients 99.417, 114.047, and 154.150.</p>"
+      }
+    ],
+    "contributors": [
+      {
+        "person_or_org": {
+          "type": "personal",
+          "name": "Peng, Qian",
+          "given_name": "Qian",
+          "family_name": "Peng",
+          "identifiers": [
+            {
+              "scheme": "orcid",
+              "identifier": "0009-0009-2486-2485"
+            }
+          ]
+        },
+        "affiliations": [],
+        "role": {
+          "id": "contactperson"
+        }
       }
     ]
   },
@@ -70,4 +104,3 @@
     "default_preview": "linear_paintability_hadwiger.pdf"
   }
 }
-

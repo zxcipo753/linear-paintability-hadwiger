@@ -1,417 +1,937 @@
-"""Arithmetic certificates and finite examples for linear paintability.
+#!/usr/bin/env python3
+"""Rational estimates and finite graph checks for linear paintability.
 
-Requires Python 3.8 or later and uses only the standard library. Universal
-graph and game arguments are given in the accompanying manuscript.
+Run with Python 3.8 or later. The JSON report records exact bounds and finite
+test counts. The graph-theoretic and probabilistic arguments are in the paper.
 """
 
 import argparse
 import json
-from pathlib import Path
-from collections import Counter
+from collections import Counter, deque
 from fractions import Fraction as F
 from functools import lru_cache
 from itertools import combinations, product
 from math import ceil, comb, isqrt
+from pathlib import Path
 
-
-SCALE = 10**34
 CHECKS = Counter()
 SECTION = ""
 
 
-def need(condition, description):
+def check(condition, description):
     if not condition:
         raise AssertionError(f"{SECTION}: {description}")
     CHECKS[SECTION] += 1
 
 
-def floor_grid(value):
-    return F((value * SCALE).__floor__(), SCALE)
+GRID = 10**35
 
 
-def ceil_grid(value):
-    return F(ceil(value * SCALE), SCALE)
-
-
-@lru_cache(maxsize=None)
-def exp_interval(argument):
-    """Range reduction, Taylor lower bound, geometric remainder, outward squaring."""
-    x = F(argument)
-    if x == 0:
-        return F(1), F(1)
+@lru_cache(None)
+def exp_bounds(x):
+    """Enclose exp(x) by range reduction, Taylor bounds and outward squaring."""
+    x = F(x)
     if x < 0:
-        lo, hi = exp_interval(-x)
-        return 1 / hi, 1 / lo
-    steps = 0
+        l, h = exp_bounds(-x)
+        return 1 / h, 1 / l
+    s = 0
     while x > F(1, 2):
         x /= 2
-        steps += 1
-    term = F(1)
-    total = term
-    for j in range(1, 33):
-        term *= x / j
-        total += term
-    first_omitted = term * x / 33
-    lo = floor_grid(total)
-    hi = ceil_grid(total + first_omitted / (1 - x / 34))
-    for _ in range(steps):
-        lo, hi = floor_grid(lo * lo), ceil_grid(hi * hi)
-    return lo, hi
+        s += 1
+    t = v = F(1)
+    for i in range(1, 37):
+        t *= x / i
+        v += t
+
+    def down(z):
+        return F(int(z * GRID), GRID)
+
+    def up(z):
+        return F(ceil(z * GRID), GRID)
+
+    l, h = down(v), up(v + t * x / 37 / (1 - x / 38))
+    for _ in range(s):
+        l, h = down(l * l), up(h * h)
+    return l, h
 
 
-def elo(x):
-    return exp_interval(F(x))[0]
+def exp_lower(x):
+    return exp_bounds(x)[0]
 
 
-def ehi(x):
-    return exp_interval(F(x))[1]
+def exp_upper(x):
+    return exp_bounds(x)[1]
 
 
-def sqrt_interval(value):
-    value = F(value)
-    t = isqrt(value.numerator * SCALE**2 // value.denominator)
-    return F(t, SCALE), F(t + 1, SCALE)
+def sqrt_upper(x):
+    v = F(x)
+    return F(1 + isqrt(v.numerator * GRID**2 // v.denominator), GRID)
 
 
-def exp_dominates(rate, start, coefficient, power, label):
-    """For every u >= start, exp(rate*u) > coefficient*u**power."""
-    rate = F(rate)
-    need(rate * start > power, label + " logarithmic derivative")
-    need(elo(rate * start) > coefficient * F(start)**power, label + " endpoint")
+def eventually(rate, u, coeff, power):
+    check(
+        rate * u >= power and exp_lower(rate * u) > coeff * F(u) ** power,
+        "monotone exponential envelope",
+    )
 
 
-def analytic_local():
-    a, b, g = F(27, 2), F(42, 5), 64
-    v, y = 140, F(1, 8)
-    delta = F(1, 1000)
-    eps = delta
-    need(g * y**2 == 1, "geometric ratio")
-    need(elo(a) > 720000 and elo(b) > g*g, "tilted survival every stage")
-    need(delta * (1-delta) - (delta-delta**2/2) == -delta**2/2, "MGF chord slack")
-    need(1 - ehi(-delta) > delta*(1-delta), "strict positive-mean MGF slack")
-    # Coefficients of (1+v/3)^3-(1+v) prove the upper-tail curvature comparison
-    # on the full nonnegative ray. For the lower tail 1/(1-v)-1 = v/(1-v).
-    coeff = tuple(F(comb(3, i), 3**i) - (1 if i < 2 else 0) for i in range(4))
-    need(coeff == (0, 0, F(1, 3), F(1, 27)), "Bernstein curvature on the whole ray")
-    exp_dominates(F(1, 5), v, 2, 0, "r <= n0")
-    exp_dominates(1, v, 10**5*g*1000, 1, "r/g >= 1000")
-    need(ehi(4) < g, "g > exp(4)")
-    exp_dominates(4, v, 2*10**5*ehi(8), 1, "number of windows <= u")
-    need(2*(1+eps)/eps**2 < 3*10**6, "scheduling Chernoff denominator")
-    exp_dominates(1, v, 12*10**11, 2, "scheduling exponent exceeds 4u")
-    # n*u*exp(-4u) plus n*exp(-2u), n<=exp(1.2u).
-    exp_dominates(F(14, 5), v, 8, 1, "sum of window errors < 1/8")
-    exp_dominates(F(4, 5), v, 8, 0, "cleanup error < 1/8")
-    need(F(1, 2*1000*1001) > F(1, 3*10**6), "theta lower bound")
-    kr = F(12*129, 2)
-    qr = 129**2
-    need(kr == 774 and qr == 16641, "k/r and plane count envelopes")
-    need(F(3, 40)-kr*g/720000 > F(1, 200), "separator slack in units r/g")
-    w = F(27, 50)
-    need(F(1, 50)-w*qr/720000 > F(1, 200), "private-mass slack")
-    need(F(qr, 720000) < F(24, 1000), "cover union mean")
-    need(F(1, 10)-F(24, 1000) > F(1, 200*g), "neighbor and endpoint slack")
-    need(3*10**6*200*g < 10**11, "common exponent")
-    need(7*(F(3, 40)+F(1, 1000)) < 1, "fractional extraction threshold")
-    need(1-6*(F(3, 40)+F(1, 1000)) >= w, "fractional extraction yield")
-    need(w-F(1, 50) > F(51, 100), "private model margin")
-    need(128 * 2*10**5 + F(1, v) < 26*10**6, "plane-order ceiling")
-    exp_dominates(1, v, 2*26*10**6*100*10**5*g, 2, "line-load rounding")
-    need(128 == 2*g, "nominal clique-order allowance")
-    need(qr*(2*10**5)**2 < 7*10**14, "q as a polynomial in u")
-    # 1/xi <= 12*u*exp(2.4u), hence log(1/xi) <= 3u.
-    exp_dominates(F(3, 5), v, 12, 1, "common leaf probability")
-    # Test count <= q+n+exp((2+20*exp(u/5)*u)*2u)
-    exp_dominates(F(6, 5), v, 7*10**14, 2, "q <= exp(1.2u)")
-    need(40+F(4, v)+F(2, v*v) < 100, "log test-count bound including log(3)")
-    need(elo(2) > 3 and 3 < 100*v, "local union of separator tests")
-    exp_dominates(F(3, 5), v, 2*100*10**21, 4, "T0 beats log test count twice")
-    exp_dominates(F(4, 5), v, 42*10**35, 5, "T0 beats rare leaf cost twice")
-    need(F(9, 10)-F(1, 5) > F(2, 3), "both cut sides large")
-    need(F(7, 10)*10 > 1 and F(1, 3)-F(3, 10) > F(1, 55), "cut tests dominate")
-    need(F(9, 10)*12 > 2 and F(9, 20)*12 > 5 and 12//5 >= 2, "anchor knitting")
-    loss = F(1003, 1000)-F(1001, 999)
-    exp_dominates(1, v, F(10**5)/(a*loss), 1, "stage exposure rounding")
-    exp_dominates(1, v, 1/(F(45, 10000)**2-F(1, 50000)), 0, "cleanup rounding")
-    root_lo, root_hi = sqrt_interval(a)
-    budget = (F(45, 10000) + sqrt_interval(F(2006, 1000))[1] *
-              (root_hi/(1-y) + b/(2*root_lo)*y/(1-y)**2))
-    need((1+eps)*budget**2 < F(3869, 100), "all-stage budget")
-    # Positive series for the limiting optimal fixed-die budget. For j >= J
-    # use sqrt(a+b*j) <= a+b*j, and sum that arithmetic-geometric tail.
-    J = 18
-    intervals = [sqrt_interval(a+b*j) for j in range(J)]
-    partial_lo = sum(y**j*lo for j, (lo, _) in enumerate(intervals))
-    partial_hi = sum(y**j*hi for j, (_, hi) in enumerate(intervals))
-    tail = y**J*((a+b*J)/(1-y) + b*y/(1-y)**2)
-    coef_lo, coef_hi = sqrt_interval(F(2002, 999))
-    cleanup_lo, cleanup_hi = sqrt_interval(F(1, 50000))
-    limit_lo = cleanup_lo+coef_lo*partial_lo
-    limit_hi = cleanup_hi+coef_hi*(partial_hi+tail)
-    need(F(381764264, 10**7) < (1+eps)*limit_lo**2
-         <= (1+eps)*limit_hi**2 < F(381764265, 10**7), "limiting optimized die")
-    # sqrt(ceil(n)) <= sqrt(n)+1; S+2<=u, and u*exp(-u/2) decreases.
-    exp_dominates(F(1, 2), v, 10**8, 1, "square-root ceiling errors")
-    need((1+eps)*(limit_hi+F(1, 10**8))**2+F(1, 10**8) < F(38177, 1000),
-         "uniform 38.177 local coefficient including integer windows")
-    exp_dominates(1, v, 100, 1, "final window ceilings")
-    need(F(3869, 100) + F(1, 100) < 39, "local constant")
-    need(ehi(F(2, 3)) < 2 and (58-2*F(2, 3))*3+1 <= 57*3,
-         "small graph priority fallback at h>=3")
-    need(39*4 <= 57*3, "conversion for large h>=3")
-    # This rational test avoids rounding probabilities irrationally in Cauchy--Schwarz.
-    demands = (1, 4, 9)
-    opt = (F(1, 6), F(2, 6), F(3, 6))
-    need(sum(n/p for n, p in zip(demands, opt)) == 36, "fixed-die equality")
-    for i in range(1, 11):
-        for j in range(1, 12-i):
-            probabilities = F(i, 12), F(j, 12), F(12-i-j, 12)
-            need(sum(n/p for n, p in zip(demands, probabilities)) >= 36,
-                 "fixed-die test")
+def log_upper(x):
+    # Enclose a positive logarithm to a thousandth using certified exponentials.
+    x = F(x)
+    lo, hi = 0, 1000
+    while exp_lower(F(hi, 1000)) < x:
+        hi *= 2
+    while hi - lo > 1:
+        m = (hi + lo) // 2
+        if exp_lower(F(m, 1000)) >= x:
+            hi = m
+        else:
+            lo = m
+    return F(hi, 1000)
 
 
-def analytic_deletion():
+U0, U1 = 870, 890
+OFF, ON = F("18.011"), F("32.371")
+ORDERS = (2, 3, 4, 5, 7, 8, 9)
+
+
+def local_schedules():
+    # Common local estimates for the two stage schedules.
+    check(F(".001") ** 2 / (2 * F("1.001")) > F(1, 3 * 10**6), "stage label Chernoff exponent")
+    check(F(".999") < 1 - F(".001") / 2, "log(1+theta) lower slope")
+    check(2 * 102500000 * 256 * 10**5 * 100 < 10**20, "plane label quota rounding")
+    check(F(".001") / (3 * 10**6 * 256) > F(1, 10**13), "one-copy MGF slack")
+    K, delta, eps = 1000, F(1, 1000), F(1, 1000)
+    hit = F(".19") * (1 + F(1, 16 * 17))
+    check(hit < F(".191") and F(".2") - hit > F(".009"), "union probability per vertex")
+    check(F(7, 2) * F(".19") / 4 + F(".0001") < F(".167"), "rounded separator hit rate")
+    check(F("13.5") * F(".19") / 4 + F(".0001") < F(".642"), "rounded degree hit rate")
+    check(
+        F(49, 16) * F(".171") < 1 and 1 - 2 * F(".171") > F(".655"), "Nguyen fractional extraction"
+    )
+    check(
+        F(1, 5) + F(2, 7) < F(1, 2) < F(".51") < 1 - F(1, 5) - F(2, 7),
+        "reservoir cut matching and both interiors",
+    )
+    check(F("13.5") * (1 - F(1, 5)) / 2 > F(16, 3), "surviving dense subgraph")
+    check(
+        F(".999") * F(".10") - F(".655") * hit / 2 > F(".001") and F(".655") - F(".10") > F(".55"),
+        "allocated dual margin",
+    )
+    check(
+        1 - exp_upper(-delta) > delta * (1 - delta) and 1 / (2 * F(K + 1) * 1000) > F(1, 3000000),
+        "supermartingale and parameter",
+    )
+    check(F(1, 2) + F(1, 100) < F(55, 100), "line quota including rounding")
+    # r >= H/(100000u); next r >= r/256; d <= 1024 H/r <= 1.024e8 u.
+    eventually(1, U0, 10**20, 2)
+    eventually(F(1, 5), U0, 2, 0)
+    eventually(1, U0, 12 * 10**11, 2)
+    eventually(F(3, 5), U0, 12, 1)
+    eventually(F(3, 5), U0, 2 * 10**27, 4)
+    eventually(F(4, 5), U0, 2 * 10**43, 5)
+    check(3 * 10**6 * 256 * 1000 < 10**12, "ordinary test exponent")
+    check(F(1, 1000) / (6 * 10**6 * 256) > F(1, 10**13), "allocation test exponent")
+    check(F(".648") + F(1, 1000) < F(".655"), "degree-order test margin")
+    budgets = {}
+    for online, d0, g in ((False, 16, 8), (True, 128, 256)):
+        # Actual log demands bounded above on j=0..11. For j>=12,
+        # log(d*(d+1)/.19) <= a+b*j, with a,b rounded up.
+        a = log_upper(F(d0 * (d0 + 1), 1) / F(".19"))
+        slope = log_upper(g * g)
+        cut = 12
+        nrate = F(1001, 999)
+        whole = F(0)
+        for j in range(cut):
+            d = d0 * g**j
+            h = log_upper(F(d * (d + 1), 1) / F(".19"))
+            r = 2 if j == 0 else F(4, d0 * g ** (j - 1))
+            c = nrate * r * h
+            whole += sqrt_upper(c) if online else c
+        if online:
+            y = F(1, isqrt(g))
+            check(y * y * g == 1, "online geometric ratio")
+            # sqrt(a+b*j) <= a+b*j.
+            tail = (
+                sqrt_upper(nrate * F(4 * g, d0))
+                * y**cut
+                * ((a + slope * cut) / (1 - y) + slope * y / (1 - y) ** 2)
+            )
+            budget = (1 + eps) * (whole + tail + sqrt_upper(F(1, 50000)) + F(1, 10**7)) ** 2 + F(
+                1, 10**7
+            )
+            check(budget < F("32.37"), "local paint budget")
+        else:
+            y = F(1, g)
+            tail = (
+                nrate
+                * F(4 * g, d0)
+                * y**cut
+                * ((a + slope * cut) / (1 - y) + slope * y / (1 - y) ** 2)
+            )
+            budget = (1 + eps) * (whole + tail + F(1, 50000) + F(1, 10**7)) + F(1, 10**7)
+            check(budget < F("18.01"), "local list budget")
+        budgets["paint" if online else "list"] = budget
+        print("Local", "paint" if online else "list / ordinary", "upper envelope", float(budget))
+    eventually(F(1, 2), U0, 10**8, 1)
+    eventually(F(1, 10), U0, 10**8, 0)
+    return budgets
+
+
+def routing_estimates():
+    u = U0
+    check(exp_lower(3) > 20 and F(6400, 1296) > 3, "published incidence constants")
+    check(2 * (ON + F(".002")) < 80 and 2 * F("91.01") < 200, "reserved-head tails")
+    check(2 * F(1, 10**8) + F(1, 10**8) < F(".001"), "strong deletion finite rounding")
+    eventually(F(4, 5), u, 200 * 20, 1)
+    # Union of arbitrary active histories, including up to 91 slots.
+    eta = F(1, 25)
+    check(F(11, 10) * (1 - F(49, 50)) / (F(11, 10) - 1 - eta) < F(1, 2), "sampled path losses")
+    check(100 * (6400**2 / eta**2 + 2 / (eta * u)) < 3 * 10**12, "all path exceptions")
+    check(
+        2 * (F(3, 2) + 6 * F(11, 10)) + F("1.75") < F("17.99") < OFF - F(".001"),
+        "sparse phase and peeling at incidence eta=3/4",
+    )
+    f_bound = 8 * 10**7
+    check(6400**2 / F(".75") ** 2 + (1 + 2 / F(".75")) / u < f_bound, "core size")
+    snapshot = 91 * f_bound * 10**32 * (10**14 + 11 + 4 * 3 * 10**12)
+    check(snapshot < 2 * 10**56, "active size including the entire live round count")
+    eventually(F(1, 5), u, 2 * 10**56, 6)
+    check(f_bound * (10**38 + 40 + 10 * 3 * 10**12) < 10**50, "one-junction footprint")
+    eventually(F(1, 5), u, 10**50, 2)
+    eventually(F(1, 10), u, 10**8, 0)
+    eventually(F(4, 5), u, 10**5, 1)
+    # Density reduction: gamma=beta(1-2/a)-a. Integer density can change beta by <=1/H.
+    for a, beta, L in ((13, 16, 10**14),):
+        gamma = beta * (1 - F(2, a)) - a
+        err = a * 6400 * sqrt_upper(F(2 * beta, L)) + F(2 * a * beta, L * u)
+        check(2 * err < gamma, "district density reduction")
+    # Offset deletion rule for the bounded-order junction, P <= j <= 10P.
+    beta, scale, order = 109, 10**5, 10**38
+    err = scale * 6400 * sqrt_upper(F(2 * beta, order)) + F(2 * scale * beta, order * u)
+    check(F(".01") - F(2 * beta, scale) - err > F(".005"), "junction density reserve")
+    check(F(60 * beta, order) < F(".005"), "contracted vertices cannot exhaust the reserve")
+    eventually(1, u, 10**38, 1)
+    mu = F("6.49")
+    ell = F("2.11")
+    check(
+        mu >= 2 * ell and mu**2 - 2 * mu * ell > (2 * F("5.12") - mu) ** 2,
+        "district dense connected core",
+    )
+    check(
+        F("5.12") - F(".03") > 5 * F("1.01") and F("2.10") - F(".03") > 2 * F("1.01"),
+        "district after sampling",
+    )
+    check(
+        F("2.10") * (F(".029")) / 10**14 > F(90, 10**16 * 29),
+        "sample forces scheduled small clique",
+    )
+    check(29**2 < u and F(3, 10**16 * u * u) < F(1, 100), "clique rounding")
+    mu = F(16, 3)
+    check(mu**2 - 4 * mu == (8 - mu) ** 2 and (mu - 5) * (8 - 2) == 2, "Thomas-Wollan mass")
+    check(F("10.67") - F(1, 10**5) > 2 * mu, "junction floor allowance")
+    check(
+        F("2.2") + F(2, 1000) < F("8.1") and F("3.3") < F("6.6"),
+        "one-family interval and exterior bounds for up to 10P paths",
+    )
+    eventually(1, u, 10**18, 2)
+
+
+def finite_density():
+    # All rows are independent finite-range certificates. The first suffices for the theorem.
+    envelopes = {}
+    c, freq, reserve = F(6518, 10000), F(193, 200), F(1, 100)
+    for D, upper in ((44, 890), (48, 1020), (58, 1520), (66, 2000)):
+        k = D // 2
+        bad, extra = F(0), F(0)
+        for b in range(int(freq * k), 61):
+            p = max(c, freq * k / (b + 1)) if b < 60 else c
+            if p >= 1:
+                continue
+            bad = max(bad, exp_upper(F(upper + 10, b)) * (1 - p) ** b)
+            extra = max(extra, (b - 1) * (1 - p) * ((2 - 2 * p) * F(100001, 100000)) ** (b - 2))
+        envelopes[D, upper] = (bad, extra)
+        check(bad < F(".011") and extra < F(".0005"), "finite block and connector table")
+
+        check(F("1.025") * freq + reserve + F(60, 22 * 100000) < 1, "packing and ceilings")
+        check(
+            F(60**2, 22 * 100000 - 60) < F(1, 2) and exp_upper(F(1, 2)) < 2,
+            "conditional pair inflation",
+        )
+        check(
+            (2 * c - 1) * 22 * (reserve - F(1, 22 * 100000)) > F(".066"),
+            "common-neighbour reserve mean",
+        )
+        check(2 * F(".036") ** 2 / (4 * 33 * reserve) > F(".0018"), "reservoir Hoeffding tail")
+        check(exp_lower(180) > 1000 * (132 * 100000) ** 2 and 180 > 2, "all reserve tests")
+        check(
+            F("1.026") * (bad + F(1, 100000)) + F("1.026") ** 2 * exp_upper(-10) < F(".012"),
+            "expected discarded blocks",
+        )
+        check(
+            F(".012") / F(".025") + F("1.026") * extra / F(".03") + F(".001") < 1,
+            "simultaneous finite choices",
+        )
+    # n>=22H even in the small-H row, and q<=1.1H+1<=1.6H.
+    check(6 * F("1.6") < 22 and 22 * (2 - 1 / c) > 10, "small-range capacity and common neighbours")
+    check(exp_upper(F(36, 44 - 6)) < 3, "small-block pair inflation")
+    bad = exp_upper(F(265, 100)) * (1 - c) ** 6 + (1 - c) ** 5
+    check(
+        F("1.6") * bad + F(3, 2) * F("1.6") ** 2 * 100000 * exp_upper(F(-159, 10)) < F(1, 10),
+        "small-H uniform deletion budget",
+    )
+    check(F(88 * 9, 8) == 99, "finite H-1 conversion")
+    return envelopes
+
+
+def extraction(k, P, ordinary):
+    if ordinary:
+        return 2 * k
+    if F(3, 2) * P <= k <= 8 * P:
+        A = F(8, 15)
+        return (2 + A / 2) * k + A * P - A**2 * P**2 / (2 * (1 - A) * k) + F(1, 10**6) * P
+    return F(5, 2) * k
+
+
+def small_loss(b, ordinary=False):
+    b = F(b)
+    # b is the overlap budget in multiples of P. Lower integer values only help.
+    if b == 0:
+        return F(0)
+    if b <= 1:
+        return F(b)
+    cheap = min(F(b), (b + 1) / 2, max(b / 2, b / 3 + 1) if b >= 3 else b)
+    if ordinary:
+        cheap = min(cheap, b / 3 + F(2, 3), b / 4 + F(13, 12))
+    if b > 2:
+        cheap = min(cheap, 2 * (1 + log_upper(b / 2)))
+    return cheap + F("0.001")
+
+
+def row(mode, d, rooted):
+    P = F(2 if rooted else 1)
+    t = d + 1 + int(rooted)
+    q = d * d + d + 1
+    x = ON if mode == "P" else OFF
+    ordinary = mode == "C"
+    debit = (
+        x * P
+        + extraction(2 * P, P, ordinary)
+        + small_loss(F(q - 1, 2), ordinary) * P
+        + extraction(F(t), P, ordinary)
+    )
+    # The literal version needs this common raw connectivity even with free erasures.
+    literal_best_case = x * P + 2 * (t + (q - 1) * P)
+    check(literal_best_case > debit + 3, "uniform raw connectivity versus balanced ownership")
+    # For t/P varying on [t/2,t] the reserved formula is available throughout
+    # for d<=5 in recursive rows. The top has a single P.
+    return t, F(d + 1, q), debit, F("21.34") * (t - 1) + F("2.02") * P, x, P
+
+
+def recurrence(mode, dr, dt):
+    ordinary = mode == "C"
+    alpha = F(2) if ordinary else F(5, 2)
+    tr, lr, pr, jr, x, Pr = row(mode, dr, True)
+    tt, lt, pt, jt, xx, Pt = row(mode, dt, False)
+    # Keep at least 0.01 per large label for *all* finite rounding errors.
+    pad = F(".01")
+    R = max(
+        (pr + x * Pr + alpha * tr * lr + pad) / (1 - lr), pr + jr + pad, F("12.6") * (tr - 1) + pad
+    )
+    check(R >= x * Pr + extraction(2 * Pr, Pr, ordinary) + 33 * Pr, "recursive district")
+    check(R - x * Pr >= 36 * Pr + F(1, 10**6), "recursive probe entry")
+    check(
+        R - (pr - extraction(F(tr), Pr, ordinary)) > 18 * tr + F(1, 10**6),
+        "recursive output extraction entry",
+    )
+    extra = F(0) if ordinary else extraction(F(tt), Pt, False)
+    B = extra + max(
+        pt + x + (R + alpha * tr) * lt + pad,
+        pt + jt + pad,
+        F("12.6") * (tt - 1) + pad,
+        x + extraction(2 * Pt, Pt, ordinary) + 33,
+    )
+    check(
+        B - extra - x > 36
+        and B - extra - pt + extraction(F(tt), Pt, ordinary) > 18 * tt + F(1, 10**6),
+        "top entry for both extraction calls",
+    )
+    check(ordinary or B > 18 * tt + F(1, 10**6), "host extraction entry")
+    if ordinary:
+        check(2 * B / 27 > tt, "ordinary critical host")
+    check(min(lr, lt) > 0 and max(lr, lt) < F(1, 2) and R > 4 * tr, "child root connectivity")
+    return R, B
+
+
+def verify_plane_grid():
+    chosen = {}
+    for mode in ("C", "L", "P"):
+        values = []
+        for dt, dr in product(ORDERS, (2, 3, 4, 5)):
+            R, B = recurrence(mode, dr, dt)
+            values.append((B, dr, dt, R))
+        B, dr, dt, R = min(values)
+        chosen[mode] = (dr, dt, R, B)
+        print(mode, "grid minimum (recursive, top)", (dr, dt), "R, B", float(R), float(B))
+        # Traverse by rows for the printed grid, independently of selecting its minimum.
+        for recursive_order in (2, 3, 4, 5):
+            values_in_row = [
+                recurrence(mode, recursive_order, final_order)[1] for final_order in ORDERS
+            ]
+            print(" ", recursive_order, " ".join(f"{float(value):.3f}" for value in values_in_row))
+    return chosen
+
+
+def field(order):
+    p = next(p for p in (2, 3, 5, 7) if order % p == 0)
+    degree = {4: 2, 8: 3, 9: 2}.get(order, 1)
+    # x^2+x+1, x^3+x+1 and x^2+1 over the corresponding prime field.
+    rel = {4: (1, 1), 8: (1, 1, 0), 9: (1, 0)}.get(order, ())
+
+    def digits(a):
+        return [(a // (p**i)) % p for i in range(degree)]
+
+    def encode(v):
+        return sum((a % p) * p**i for i, a in enumerate(v))
+
+    def add(a, b):
+        return encode([x + y for x, y in zip(digits(a), digits(b))])
+
+    def mul(a, b):
+        poly = [0] * (2 * degree - 1)
+        for i, x in enumerate(digits(a)):
+            for j, y in enumerate(digits(b)):
+                poly[i + j] += x * y
+        for i in range(len(poly) - 1, degree - 1, -1):
+            for k, c in enumerate(rel):
+                poly[i - degree + k] -= poly[i] * c
+        return encode(poly[:degree])
+
+    for a in range(1, order):
+        check(len({mul(a, b) for b in range(order)}) == order, "finite-field inverse")
+    return add, mul
+
+
+def designs():
+    for d in ORDERS:
+        add, mul = field(d)
+        q = d * d + d + 1
+        lines = [
+            {x * d + add(mul(s, x), b) for x in range(d)} | {d * d + s}
+            for s, b in product(range(d), repeat=2)
+        ]
+        lines += [{x * d + y for y in range(d)} | {d * d + d} for x in range(d)]
+        lines += [set(range(d * d, q))]
+        check(len(lines) == q and all(len(L) == d + 1 for L in lines), "plane orders")
+        check(all(len(L & M) == 1 for L, M in combinations(lines, 2)), "line pairs")
+        check(
+            all(sum(i in L and j in L for L in lines) == 1 for i, j in combinations(range(q), 2)),
+            "point pairs",
+        )
+        base = F(d + 1, q)
+        # Compare equal losses with the actual certified costs of erasing
+        # i(p-1) vertices in literal sequential slots. Equalise load cost
+        # plus erasure debt. The positive scale ensures feasible point loads.
+        plans = [[base] * q]
+        P = 101
+        for ordinary in (False, True):
+            debts = [small_loss(F(i * (P - 1), P), ordinary) for i in range(q)]
+            mean = sum(debts) / q
+            scale = 2 * q * q * (1 + max(debts))
+            loads = [base + (mean - cost) / scale for cost in debts]
+            check(
+                all(scale * load + cost == scale * base + mean for load, cost in zip(loads, debts)),
+                "sequential erasure equalisation",
+            )
+            plans.append(loads)
+        for loads in plans:
+            weights = [(sum(loads[i] for i in L) - 1) / d for L in lines]
+            check(min(weights) > 0 and sum(weights) == 1, "feasible unequal slot loads")
+            check(
+                all(sum(w for w, L in zip(weights, lines) if i in L) == loads[i] for i in range(q)),
+                "incidence inverse",
+            )
+            for n in (1, d + 1, q - 1, 83, 10**7 + 17, 10**100 + 37):
+                nums = [int(n * w) for w in weights]
+                inds = sorted(range(q), key=lambda i: n * weights[i] - nums[i], reverse=True)
+                for i in inds[: n - sum(nums)]:
+                    nums[i] += 1
+                check(
+                    sum(nums) == n
+                    and all(
+                        abs(sum(c for L, c in zip(lines, nums) if i in L) - n * v) < d + 1
+                        for i, v in enumerate(loads)
+                    ),
+                    "finite label rounding",
+                )
+
+
+def separation_states():
+    for N, q in product(range(1, 5), range(2, 6)):
+        states = [v for s in range(q) for v in product(range(N), repeat=s)]
+
+        def rank(v):
+            return sum((t + 1) * (N + 1) ** (q - 1 - i) for i, t in enumerate(v))
+
+        seen = {()}
+        for v in sorted(states, key=rank):
+            check(v in seen, "every abstract state reached")
+            moves = []
+            if len(v) + 1 < q:
+                moves.append(v + (0,))
+            for r, t in enumerate(v):
+                if t + 1 < N:
+                    moves.append(v[:r] + (t + 1,))
+            for w in moves:
+                check(rank(v) < rank(w) < (N + 1) ** q, "lexicographic step")
+                seen.add(w)
+            check(sum(t + 1 for t in v) <= q * N, "live footprint measure")
+    # Actual induced regions and saved shortest systems on a complete graph, p=2.
+    # Regions can be chosen from the pools given below. Paths of later slots can
+    # visit earlier unoccupied carrier vertices. Keep full (untrimmed) footprints.
+    G = set(range(70))
+    slots = []
+    events = []
+
+    def step(C, tips, district):
+        used = set().union(*(f for _, f, _, _ in slots)) if slots else set()
+        check(C <= G - used, "candidate off every saved footprint")
+        r = next((i for i, (J, _, _, _) in enumerate(slots) if len(C & J) >= 2), len(slots))
+        if r == len(slots):
+            earlier = slots[:]
+            new = set(tips)
+            footprint = new.copy()
+            event = "append"
+        else:
+            J, f, w, D = slots[r]
+            earlier = slots[:r]
+            new = set(tips)
+            check(new <= C & J and len(D) >= 4 and len(w) == 2, "augmentation witness")
+            # K70: the four length-one paths have distinct ends in the saved district.
+            pairs = list(zip(sorted(w) + sorted(new), sorted(D)[:4]))
+            check(len(set(x for pair in pairs for x in pair)) == 8, "disjoint mixed paths")
+            footprint = f | new
+            event = "truncate" if len(slots) > r + 1 else "advance"
+        clean = C - set().union(*(J for J, _, _, _ in earlier)) if earlier else C
+        check(len(C - clean) <= r and new <= clean, "least-index retained tips and erasures")
+        newD = set(district)
+        check(newD <= clean - new and len(newD) == 4, "valid new district")
+        slots[:] = earlier + [(clean, footprint | newD, new, newD)]
+        check(
+            all(not a[1] & b[1] and not a[0] & b[0] for a, b in combinations(slots, 2)),
+            "pairwise disjoint footprints and literal regions",
+        )
+        events.append(event)
+
+    step(set(range(20)), {0, 1}, {2, 3, 4, 5})
+    step({19} | set(range(20, 38)), {20, 21}, {22, 23, 24, 25})
+    step({18, 37} | set(range(38, 52)), {38, 39}, {40, 41, 42, 43})
+    step({6, 7, 8, 9, 10, 11, 12, 26, 27, 44, 45}, {6, 7}, {8, 9, 10, 11})
+    check(
+        events == ["append", "append", "append", "truncate"] and len(slots) == 1,
+        "discard two live suffixes",
+    )
+    # Five joined four-cliques provide a 4-connected younger carrier.
+    # Two unused vertices of the older clique give strictly shorter routes
+    # from the new tips to their new district than any route inside the carrier.
+    layers = [set(range(4 * i, 4 * i + 4)) for i in range(5)]
+    old = set(range(20, 28))
+    old_tips, old_district = {20, 21}, set(range(22, 26))
+    young = set.union(*layers)
+    edges = {tuple(sorted(e)) for L in layers + [old] for e in combinations(L, 2)}
+    edges.update((x, y) for a, b in zip(layers, layers[1:]) for x in a for y in b)
+    edges.update({(0, 26), (16, 26), (1, 27), (17, 27)})
+    nbr = {v: set() for v in old | young}
+    for x, y in edges:
+        nbr[x].add(y)
+        nbr[y].add(x)
+
+    def distances(starts, allowed):
+        dist = {v: 0 for v in starts}
+        queue = deque(starts)
+        while queue:
+            x = queue.popleft()
+            for y in (nbr[x] & allowed) - dist.keys():
+                dist[y] = dist[x] + 1
+                queue.append(y)
+        return dist
+
+    old_snapshot = old_tips | old_district
+    saved = [(0, 26, 16), (1, 27, 17)]
+    used = set()
+    for path in saved:
+        allowed = (old | young) - old_snapshot
+        check(
+            all(y in nbr[x] for x, y in zip(path, path[1:])) and set(path) <= allowed,
+            "younger route uses admissible edges",
+        )
+        check(
+            distances(layers[-1], allowed)[path[0]] == len(path) - 1
+            and distances(layers[-1], young)[path[0]] == 4,
+            "strict global shortcut",
+        )
+        check(
+            not used.intersection(path) and bool(set(path) & (old - old_snapshot)),
+            "disjoint globally shortest paths through unused older vertices",
+        )
+        used.update(path)
+    check(
+        len(distances(old_tips, old)) == len(old) and used & old == {26, 27},
+        "discarding the younger history restores the complete older carrier",
+    )
+    # In a complete join of a 4p-clique separator with two disjoint cliques, deletion
+    # of the separator strands the roots on the left. The host is 4p-connected.
+    for p in (1, 2, 3):
+        S = set(range(4 * p))
+        L = set(range(4 * p, 7 * p))
+        R = set(range(7 * p, 10 * p))
+        edges = set(combinations(sorted(S | L), 2)) | set(combinations(sorted(S | R), 2))
+        check(
+            all(tuple(sorted((s, v))) in edges for s in S for v in L | R)
+            and not any((l, r) in edges for l in L for r in R),
+            "shared-root counterexample",
+        )
+
+
+def finite_paths():
+    # All 256 variants of a two-start augmentation; costs, neighbourhoods and
+    # hereditary density checked on the graph itself.
+    mandatory = {(0, 3), (3, 5), (1, 4), (4, 6)}
+    opts = ((0, 4), (1, 3), (2, 3), (2, 4), (2, 6), (3, 4), (3, 6), (4, 5))
+    total = 0
+    for mask in range(256):
+        edges = mandatory | {e for j, e in enumerate(opts) if mask >> j & 1}
+        nbr = {i: set() for i in range(7)}
+        for u, v in edges:
+            nbr[u].add(v)
+            nbr[v].add(u)
+
+        def paths(path):
+            if path[-1] in {5, 6}:
+                yield path
+            else:
+                for v in sorted(nbr[path[-1]] - set(path) - {0, 1, 2}):
+                    yield from paths(path + (v,))
+
+        first = list(paths((0,)))
+        choices = [
+            (w, c) for w in first for s in (1, 2) for c in paths((s,)) if not set(w) & set(c)
+        ]
+        for Q in (q for q in first if len(q) == min(map(len, first))):
+            zero = set(Q) | {5, 6}
+
+            def charged(pair):
+                return (set(pair[0]) | set(pair[1])) - zero
+
+            cost = min(map(lambda p: len(charged(p)), choices))
+            for pair in choices:
+                if len(charged(pair)) != cost:
+                    continue
+                active = set(pair[0]) | set(pair[1])
+                Y = charged(pair) - {1, 2}
+                unused = {1, 2} - active
+                exc = {v for v in Y if nbr[v] & unused}
+                if len(exc) > 1 or any(
+                    len(nbr[x] & charged(pair) & set(P)) > 3
+                    for P in pair
+                    for x in set(nbr) - active - zero - {1, 2}
+                ):
+                    continue
+                if all(
+                    sum(u in A and v in A for u, v in edges) <= len(A)
+                    for k in range(len(Y) + 1)
+                    for A in combinations(Y, k)
+                ):
+                    check(
+                        not any(nbr[v] & (Y - exc) for v in unused),
+                        "outside history inside unused C",
+                    )
+                    break
+            else:
+                raise AssertionError("weighted path witness")
+            total += 1
+    check(total >= 256, "mixed path census")
+    return total
+
+
+def ownership():
+    # Each mask records the exact set of carriers containing a contested vertex.
+    masks = (3, 5, 6, 7)
+    for counts in product(range(3), repeat=len(masks)):
+        vertices = [mask for mask, count in zip(masks, counts) for _ in range(count)]
+        states = {(0, 0, 0)}
+        for mask in vertices:
+            owners = [i for i in range(3) if mask & (1 << i)]
+            states = {
+                tuple(v + (j == i) for j, v in enumerate(state)) for state in states for i in owners
+            }
+        totals = [sum(bool(mask & (1 << i)) for mask in vertices) for i in range(3)]
+        shares = [
+            sum((F(1, bin(mask).count("1")) for mask in vertices if mask & (1 << i)), F(0))
+            for i in range(3)
+        ]
+        overlap = [
+            sum(bool(mask & (1 << i)) * (bin(mask).count("1") - 1) for mask in vertices)
+            for i in range(3)
+        ]
+        feasible = [st for st in states if all(st[i] >= int(shares[i]) for i in range(3))]
+        check(
+            bool(feasible)
+            and all(
+                all(totals[i] - st[i] <= ceil(F(overlap[i], 2)) for i in range(3))
+                for st in feasible
+            ),
+            "integral ownership with all two- and three-carrier overlaps",
+        )
+
+
+def unused_start_example():
+    # One old terminal w=0 and two allowed new starts 1,2. Either start
+    # must use vertex 3, then 4. The unused start sees 3 but does not see 4.
+    nbr = ({5}, {3}, {3}, {1, 2, 4}, {3, 6}, {0}, {4})
+    district = {5, 6}
+    first = (0, 5)
+
+    def enumerate_paths(prefix):
+        if prefix[-1] in district:
+            yield prefix
+            return
+        for nxt in nbr[prefix[-1]] - set(prefix) - {0, 1, 2}:
+            yield from enumerate_paths(prefix + (nxt,))
+
+    alternatives = [
+        (first, path)
+        for start in (1, 2)
+        for path in enumerate_paths((start,))
+        if not set(first).intersection(path)
+    ]
+    zero = set(first) | district
+
+    def cost(pair):
+        return len(set().union(*pair) - zero)
+
+    best = min(map(cost, alternatives))
+    for paths in alternatives:
+        if cost(paths) != best:
+            continue
+        used = set().union(*paths)
+        charged = used - zero - {1, 2}
+        unused = {1, 2} - used
+        adjacent = set.union(*(nbr[x] for x in unused)) & charged
+        check(
+            best == 3 and adjacent == {3} and charged - adjacent == {4},
+            "genuine nonempty augmentation exception and later charged vertex",
+        )
+
+
+def completed_model():
+    # A sparse graph with four branches grown for three successive districts.
+    # The same-level edges certify only the pairs actually scheduled that round.
+    p = 4
+    branches = [{i} for i in range(p)]
+    tips = list(range(p))
+    edges, first_used, mixed_used = set(), set(), set()
+
+    def edge(x, y):
+        return tuple(sorted((x, y)))
+
+    for round_no, active in enumerate(({0, 1}, {2, 3}, {0, 1, 2, 3})):
+        base = p + round_no * (3 * p)
+        new_tips = []
+        for i, old_tip in enumerate(tips):
+            left, right, new = base + 3 * i, base + 3 * i + 1, base + 3 * i + 2
+            edges.update({edge(old_tip, left), edge(left, right), edge(right, new)})
+            check(
+                left not in first_used and not ({left, right} & mixed_used),
+                "trimmed first and mixed families disjoint across successive rounds",
+            )
+            first_used.add(left)
+            mixed_used.update((left, right))
+            branches[i].update((left, right, new))
+            new_tips.append(new)
+        for i, j in combinations(active, 2):
+            edges.add(edge(base + 3 * i, base + 3 * j))
+        tips = new_tips
+        check(sum(map(len, branches)) == len(set.union(*branches)), "active model disjointness")
+    for branch in branches:
+        reached = {next(iter(branch))}
+        while True:
+            more = reached | {v for v in branch if any(edge(u, v) in edges for u in reached)}
+            if more == reached:
+                break
+            reached = more
+        check(reached == branch, "final branch connected")
+    check(
+        all(
+            any(edge(x, y) in edges for x in left for y in right)
+            for left, right in combinations(branches, 2)
+        ),
+        "completed four-branch clique minor",
+    )
+
+
+def finite_list_games():
+    # Exact ordinary and painting numbers for all labelled four-vertex graphs.
+    # Check every assignment of k-lists from four colours at the painting threshold.
+    for graph in range(64):
+        edges = [e for i, e in enumerate(combinations(range(4), 2)) if graph & (1 << i)]
+        independent = [
+            mask
+            for mask in range(1, 16)
+            if all(not (mask & (1 << a) and mask & (1 << b)) for a, b in edges)
+        ]
+
+        @lru_cache(None)
+        def ordinary(live):
+            if not live:
+                return 0
+            return 1 + min(
+                ordinary(live ^ choice) for choice in independent if choice & live == choice
+            )
+
+        @lru_cache(None)
+        def wins(tokens):
+            live = sum(1 << i for i, t in enumerate(tokens) if t)
+            marks = live
+            while marks:
+                last = sum(1 << i for i, t in enumerate(tokens) if t == 1 and marks & (1 << i))
+                replies = (
+                    choice
+                    for choice in independent
+                    if choice & marks == choice and choice & last == last
+                )
+
+                def after(choice):
+                    return tuple(
+                        0 if choice & (1 << i) else t - int(bool(marks & (1 << i)))
+                        for i, t in enumerate(tokens)
+                    )
+
+                if not any(wins(after(choice)) for choice in replies):
+                    return False
+                marks = (marks - 1) & live
+            return True
+
+        paint = next(k for k in range(1, 5) if wins((k,) * 4))
+        chrom = ordinary(15)
+        # Lists are represented by the set of vertices eligible for each colour.
+        palettes = [m for m in range(1, 16) if bin(m).count("1") == paint]
+
+        @lru_cache(None)
+        def can_list(lists):
+            if not lists:
+                return True
+            masks = [
+                sum(1 << i for i, x in enumerate(lists) if x & (1 << digit)) for digit in range(4)
+            ]
+            achievable = {0}
+            for allowed in masks:
+                valid = [0] + [m for m in independent if m & allowed == m]
+                achievable = {v | m for m in valid for v in achievable}
+            return 15 in achievable
+
+        check(
+            1 <= chrom <= paint <= 4 and all(can_list(ls) for ls in product(palettes, repeat=4)),
+            "exact finite game and four-colour-list census",
+        )
+        if graph in (0, 63):
+            check(paint == (1 if graph == 0 else 4), "extremal finite games")
+        if graph == 45:  # an explicit bipartite four-cycle
+            check(chrom == paint == 2, "four-cycle painting threshold")
+
+
+def reserved_prefix():
+    A = F(8, 15)
+    for P in range(2, 10):
+        for k in range(ceil(3 * F(P) / 2), 8 * P + 1):
+            kink = A * P / (1 - A)
+
+            def cost(y):
+                return min(y, A * (y + P))
+
+            area = (kink**2 + (k - kink) * (cost(kink) + cost(k))) / 2
+            mean = A * k / 2 + A * P - A**2 * P**2 / (2 * (1 - A) * k)
+            check(area == k * mean and kink < k, "reserved-prefix exact kink and area")
+            for ell in (0, 1, k // 2, k, 2 * k):
+                if ell + mean >= k - 1:
+                    continue
+                forbidden = sum(max(0, F(ell) + mean - cost(j)) for j in range(2 * k))
+                check(forbidden >= k * ell, "discrete prefix obstruction bounds available bans")
+    check(
+        16 * F(1, 15) == 2 * A and 3 * F(1, 10**7) < F(1, 10**6),
+        "reserved-head probability and ceiling slack",
+    )
+
+
+def verify_targets(chosen):
+    target = {"C": F("99.417"), "L": F("114.047"), "P": F("154.150")}
+    certified = {
+        "C": (3, 3, F(222901, 1500), F(258483, 2600)),
+        "L": (3, 3, F(805448521, 5250000), F(6226957231, 54600000)),
+        "P": (4, 4, F(2635912063, 12000000), F(38845797071, 252000000)),
+    }
+    check(chosen == certified, "exact selected plane orders and manuscript coefficients")
+    for mode, (dr, dt, R, B) in chosen.items():
+        extra = (1000 + (B + 1000) * exp_upper(-U0)) / (exp_lower(U1 - U0) - exp_upper(-U0))
+        check(B + extra < target[mode], "uniform bound relative to h, including all additive terms")
+        check(
+            88 * 2 < 1000 and 2 * (1 + exp_upper(-U0)) < exp_lower(U1 - U0), "rooted induction base"
+        )
+        check(F(".01") * 10**9 > (R + 20) * (max(dr, dt) + 1) + 1000, "integer load reserve")
+        check(
+            target[mode] >= 99 and all(2 ** (H - 1) <= target[mode] * (H - 1) for H in range(2, 9)),
+            "finite and elementary H-1 conversion",
+        )
+    return chosen
+
+
+def prefix_tail_bounds():
     u = 140
-    eta, q = F(1, 200), 38  # floor bound for the small-graph palette divided by H
-    need(1+2*eta == F(101, 100), "sharp 1.01 Bernoulli charge")
-    # (|X|+binom(|X|,2)) <= 2 exp(2.4u) and log(2)<u/10.
-    rate = eta**2*q/(2*(1+4*eta/3))
-    exp_dominates(1, u, F(5, 2)/rate, 1, "sharp deletion union bound")
-    need(elo(3) > 8 and elo(F(u, 10)) > 8, "constant factors in tails")
-    need(6400**2 == 40960000 and ehi(F(299, 100)) < 20 < elo(F(2999, 1000))
-         and 1600*(1+F(2999, 1000)) < 6400, "published incidence inequality")
-    need(F(6400, 1296) > 3 and 60 < 6400//4, "incidence degree and exponent")
-    need(2*F(27, 2)+2 <= 38 and 2*6+2 <= 38, "large core incidence")
-    reserve = F(1, 1000)
-    local = F(3818, 100)
-    threshold = local-F(1, 10000)
-    need(threshold-(threshold-1-reserve) == 1+reserve and threshold < local,
-         "full strong-deletion core range")
-    need(6400**2/reserve**2 == 40960000*10**6 and 2/reserve == 2000,
-         "fractional incidence multiplier")
-    need(13 < local and 38 < local and F(38177, 1000) < local, "sparse block and exterior marks")
-    need(2*(local+F(4, 3)*ehi(F(-u, 10))) <= 80, "strong deletion tail denominator")
-    need(1+(12+1)/F(2) < 8, "number of monitored vertices")
-    exp_dominates(F(4, 5), u, 80*4, 1, "strong deletion tail summation")
-    need(F(17, 5)+F(3, u) < 4 and elo(3) > 8, "strong deletion log cost")
-    need(2*ehi(F(-u, 10))+ehi(-u) < F(1, 1000), "strong deletion rounding")
-    need(F(9, 16) / (1-F(9, 16)) == F(9, 7) < F(3, 2), "prefix kink")
-    need(2*(F(9, 8)*F(19, 2)+F(1, 3)) < 24, "reserved-prefix tail")
-    need(16+128 == 144 and elo(5) > 144, "reserved-prefix test count")
-    exp_dominates(F(4, 5), u, 72, 1, "reserved-prefix tail summation")
-    need(2+F(9, 32)+F(3, 8)+F(2, 3*10**6) < 3, "reserved loss below 3k")
-    need(3*ehi(-74)+ehi(-740) < F(1, 10**6), "reserved-prefix final rounding")
-    need(F(9, 8)+1 < 3 and F(2, 8) < 1, "reservation probability and suffix cost")
+    check(F(9, 16) / (1 - F(9, 16)) == F(9, 7) < F(3, 2), "prefix kink")
+    check(2 * (F(9, 8) * F(19, 2) + F(1, 3)) < 24, "reserved-prefix tail")
+    check(16 + 128 == 144 and exp_lower(5) > 144, "reserved-prefix test count")
+    check(F(4, 5) * u > 1, "prefix tail logarithmic derivative")
+    check(exp_lower(F(4, 5) * u) > 72 * u, "prefix tail endpoint")
+    check(2 + F(9, 32) + F(3, 8) + F(2, 3 * 10**6) < 3, "reserved loss below 3k")
+    check(3 * exp_upper(-74) + exp_upper(-740) < F(1, 10**6), "reserved-prefix final rounding")
+    check(F(9, 8) + 1 < 3 and F(2, 8) < 1, "reservation probability and suffix cost")
 
 
-def analytic_structure():
-    u = 1500
-    for a, beta in ((32, 40), (13, 16)):
-        gamma = beta*(1-F(2, a))-a
-        error = a*6400*sqrt_interval(F(2*beta, 10**16))[1] + F(2*a*beta, 10**16*u)
-        need(0 < error < gamma/2, "contraction debit")
-        need(F(60*beta, 10**16)/sqrt_interval(u)[0] < gamma/2,
-             "contracted-only minor impossible")
-        exp_dominates(1, u, F(10**16, a*(a-1)), 1, "component has enough weight")
-    need(F(32, 2)-F(1, 200) > F(159, 10) >= 2*4, "district Mader entry")
-    need(F(13, 2)-F(1, 200) > F(649, 100) >= 2*2, "junction Mader entry")
-    mu = F(649, 100)
-    need(mu + sqrt_interval(mu**2-4*mu)[0] > 10, "junction density")
-    exp_dominates(1, u, 2*10**16, 2, "district block rounding")
-    need(F(3, 10**16*u*u) < F(1, 10), "district root count")
-    need(90 < 5*sqrt_interval(u)[0], "district subset forces small clique")
-    need(F(13, 2)*(1-F(1, 100)) > 5, "district random subset density")
-    need(1+2+F(2, 10) < 15 and 2*(1+F(1, 10)) < 3
-         and 5*(1+F(1, 10)) < 7, "district assignment and routing")
-    fcoeff = 5*10**7
-    need(6400**2+F(3, u) < fcoeff, "incidence uniform multiplier")
-    # m0<=b+1 so (b+1)(b+2)/2<=b^2 at b>=4, b=10^16 u^2.
-    need((4+1)*(4+2) <= 2*4**2 and 3 < 2*4, "schedule ceiling and slope")
-    need(fcoeff*(10**48+11*10**32) < 10**57, "history district and ends")
-    need(fcoeff**2 * 3*4*10**64 < 10**81, "all snapshot exceptions")
-    exp_dominates(F(1, 5), u, 2*10**57, 6, "history size first terms")
-    exp_dominates(F(1, 5), u, 2*10**81, 10, "history size last term")
-    need(2*3*2 + F(3, 2) == F(27, 2), "hereditary phase density")
-    need(fcoeff*(10*10**16+4) < 10**26, "junction path deletion size")
-    exp_dominates(F(1, 5), u, 10**26, 2, "junction deletion threshold")
-    need(elo(u) > 5 and 81 > 80, "junction log conversion and district entry")
-
-
-def points_and_lines(order):
-    """Affine chart plus line at infinity, over the prime field for d=2 or 3."""
-    d = order
-    points = tuple(range(d*d+d+1))
-    lines = []
-    for slope in range(d):
-        for intercept in range(d):
-            line = {x*d + (slope*x+intercept) % d for x in range(d)}
-            lines.append(line | {d*d+slope})
-    for x in range(d):
-        lines.append({x*d+y for y in range(d)} | {d*d+d})
-    lines.append(set(range(d*d, len(points))))
-    need(len(lines) == len(points), "symmetric plane")
-    for v in points:
-        need(sum(v in line for line in lines) == d+1, "point degree")
-    for pair in combinations(points, 2):
-        need(sum(set(pair) <= line for line in lines) == 1, "unique line")
-    for l1, l2 in combinations(lines, 2):
-        need(len(l1 & l2) == 1, "pair of labels shares a piece")
-    return points, lines
-
-
-def verify_allocation(d, loads):
-    points, lines = points_and_lines(d)
-    weights = [(sum(loads[i] for i in line)-1)/d for line in lines]
-    need(all(w > 0 for w in weights) and sum(weights) == 1, "line weights")
-    for i in points:
-        need(sum(w for line, w in zip(lines, weights) if i in line) == loads[i],
-             "exact load reconstruction")
-    for n in (1, d+1, 173, 10**6, 10**100+19):
-        values = [n*w for w in weights]
-        counts = [v.__floor__() for v in values]
-        order = sorted(range(len(values)), key=lambda i: values[i]-counts[i], reverse=True)
-        for i in order[:n-sum(counts)]:
-            counts[i] += 1
-        need(sum(counts) == n, "balanced rounding total")
-        for i in points:
-            actual = sum(k for line, k in zip(lines, counts) if i in line)
-            need(abs(actual-n*loads[i]) <= d+1, "rounded incidence load")
-
-
-X = F(38181, 1000)
-C = 572
-RECUR = "000 001 010 011 10 110 111".split()
-FINAL = "0000 0001 0010 0011 010 0110 0111 100 1010 1011 110 1110 1111".split()
-
-
-def tree(leaves, theta):
-    nodes = {w[:i] for w in leaves for i in range(len(w)+1)}
-    cost = {"": F(0)}
-    q = {}
-    for w in sorted(nodes, key=lambda v: (len(v), v)):
-        if w not in leaves:
-            need(w+"0" in nodes and w+"1" in nodes, "full binary tree")
-        if w:
-            bit = int(w[-1])
-            q[w] = 4+bit if w in leaves else 2
-            cost[w] = cost[w[:-1]] + theta*X + F(5, 2)*q[w]+bit
-            need(q[w]-bit >= (4 if w in leaves else 1), "child connectivity")
-    return cost, q
-
-
-def analytic_weaving():
-    cost, q = tree(RECUR, 2)
-    debts = [10+2*X+cost[w] for w in RECUR]
-    margin = (4*C-sum(debts))/7
-    loads = [(C-d-margin)/C for d in debts]
-    need(sum(cost[w] for w in RECUR) == F(83987, 50), "seven-piece cost sum")
-    need(margin > F(49, 100) and sum(loads) == 3, "recursive capacity")
-    need(all(F(403, 1000) < v < F(554, 1000) for v in loads), "seven loads")
-    verify_allocation(2, loads)
-    for w, load in zip(RECUR, loads):
-        need(C-C*load-10-2*X-cost[w] == margin, "each recursive leaf")
-    for w in q:
-        available = C-10-cost[w[:-1]]-2*X
-        need(available-F(5, 2)*q[w]-1-162 > 0, "recursive district entry")
-        need(available-4*q[w] > 0, "recursive extraction entry")
-    need(min(C-10-cost[w[:-1]]-2*X-F(5, 2)*q[w]-1-162 for w in q) == F(72707, 500)
-         and min(C-10-cost[w[:-1]]-2*X-4*q[w] for w in q) == F(150457, 500),
-         "exact minimum recursive entry slacks")
-    need(margin == F(1863, 3500), "exact recursive rounding slack")
-    need(margin*10**6 > 3*C and 10**6 < elo(1500), "recursive rounding reserve")
-    need(min(loads)-F(3, 10**6) > F(40, 100)
-         and max(loads)+F(3, 10**6) < F(56, 100), "recursive rounded range")
-    top, qtop = tree(FINAL, 1)
-    top_sum = sum(top[w] for w in FINAL)
-    need(top_sum == F(2218369, 1000), "thirteen-piece cost sum")
-    capacity = (4*C+top_sum)/13
-    final_loads = [(capacity-top[w])/C for w in FINAL]
-    need(sum(final_loads) == 4 and min(final_loads) > F(283, 1000)
-         and max(final_loads) < F(37, 100), "thirteen loads")
-    verify_allocation(3, final_loads)
-    for w, load in zip(FINAL, final_loads):
-        need(C*load+top[w] == capacity, "each final capacity")
-    for w in qtop:
-        need(capacity-top[w[:-1]]-F(5, 2)*qtop[w]-1-81 > 0, "final district entry")
-        need(capacity-top[w[:-1]]-4*qtop[w] > 0, "final extraction entry")
-    need(min(capacity-top[w[:-1]]-F(5, 2)*qtop[w]-1-81 for w in qtop) == F(155481, 1300)
-         and min(capacity-top[w[:-1]]-4*qtop[w] for w in qtop) == F(252331, 1300),
-         "exact minimum final entry slacks")
-    need(min(final_loads)-F(4, 10**6) > F(28, 100)
-         and max(final_loads)+F(4, 10**6) < F(38, 100), "final rounded range")
-    for low, high, excluded_min, excluded_max in (
-            (F(40, 100), F(56, 100), 1, 2), (F(28, 100), F(38, 100), 1, 1)):
-        need(high < 1 and high <= excluded_min and excluded_max <= 6*low,
-             "child minor domain and strict descent")
-        need(2*high <= 4 and 4-low <= min(4*excluded_min, 14*low),
-             "child terminal domain")
-        need(4 > 1+high, "occurrence vertices fit")
-    need(C-14 > 32*15 and C>16 and C-10>160, "junction, extraction, group knitting")
-    need(10+X+capacity == F(2566361, 6500), "exact global leading coefficient")
-    need(capacity+X > 160, "final host knitting")
-    three = ["0", "10", "11"]
-    c3, q3 = tree(three, 2)
-    need(max(c3[w] for w in three) == 4*X+F(39, 2), "three-piece recursive charge")
-    need(810//3 - (10+6*X+F(39, 2)) > F(2*810, 10**6), "three-piece capacity")
-    for w in q3:
-        need(810-10-c3[w[:-1]]-2*X > max(F(5, 2)*q3[w]+1+162, 4*q3[w]),
-             "three-piece recursive entry")
-    top3, qt3 = tree(three, 1)
-    lead3 = 10+3*X+F(39, 2)+540
-    need(lead3 == F(684043, 1000), "three-piece final coefficient")
-    for w in qt3:
-        need(lead3-10-top3[w[:-1]]-X > max(F(5, 2)*qt3[w]+1+81, 4*qt3[w]),
-             "three-piece final entry")
-    l3, h3 = F(2, 3)-F(2, 10**6), F(2, 3)+F(2, 10**6)
-    need(h3 < 1 and 2 < 6*l3 and 4-l3 <= 14*l3 and 4 > 1+h3, "three-piece domains")
-    return 10+X+capacity
-
-
-def finite_crossover(leading):
-    hmin = elo(16)
-    nmin = 59*hmin
-    need(elo(16)>10**6 and 197+2/hmin < F(19701, 100), "finite-range order")
-    need(F(1, 2)+(F(2955, 100)-2/hmin)/(197+2/hmin) > F(649, 1000), "finite degree expectation")
-    need((F(591, 10)-2/hmin)*(F(15, 100)-1/nmin) > F(88, 10), "finite common neighbors")
-    need(F(15, 100)*(197+2/hmin) < 30, "common reservoir size")
-    need(2*F(9, 1000)**2*F(85, 100) > F(1, 10000), "first hypergeometric exponent")
-    need(2*F(8, 10)**2/30 > F(19701, 100)/10000,
-         "second hypergeometric exponent")
-    # n>=59*10^6; n^2 exp(-n/10000) decreases for n>20000.
-    need(59*10**6 > 20000 and elo(5900)>2*(59*10**6)**2, "finite partition union")
-    need(F(105, 100)+1/hmin < F(1051, 1000) and F(1051, 1000)*46 < 50 < F(85, 100)*F(591, 10),
-         "enough disjoint blocks")
-    miss = F(36, 100)
-    bad = ehi(40)*miss**46 + 46*comb(45, 4)*miss**41
-    need(bad < F(2, 1000), "block suitability")
-    need(46**2/(50*hmin-46) < F(1, 2) and ehi(F(1, 2)) < 2, "conditioning inflation")
-    need(46*40-1520 == 320, "unjoined pair exponent")
-    need(F(1051, 1000)*bad+F(1051, 1000)**2*ehi(-320) < F(1, 100),
-         "block and pair exceptions")
-    need(F(105, 100)-F(1, 100)>1 and (46//6)-1 < 8, "branch connectivity reserve")
-    need(F(37, 100)>F(3, 10) and (F(37, 100)-F(3, 10))*197 >= F(37, 100),
-         "integer dense-minor version")
-    need(60*4*F(3, 2)+F(1, 2) == F(721, 2) and 240*2+1 <= 400*2,
-         "small excluded orders")
-    need(394/(1-ehi(-16)) < F(394001, 1000), "finite normalization")
-    need(6*(1+ehi(-1500)) < elo(20) and 400*6<3000, "inductive finite base")
-    # Divide numerator and denominator of the additive reserve by exp(1500).
-    excess = (3000 + (leading+3000+4*C+1)*ehi(-1500))/(elo(20)-ehi(-1500))
-    need(0 < excess < F(1, 10**5) and leading+F(1, 10**5)<F(15793, 40),
-         "all large orders normalized to h(G)")
-    need(F(15793, 40)-leading == F(3, 13000), "total uniform slack before reserve")
-
-
-def historical_constants():
-    """Arithmetic of the offline comparison in the introduction."""
-    error = 10001 * ehi(-20)
-    need(9 * sqrt_interval(740)[0] > 244 and 219 < 244,
-         "intermediate-order degeneracy comparison")
-    need(180 / (1 - ehi(-11)) < F(180004, 1000),
-         "intermediate-order density normalization")
-    need(F(324044, 1625) + error < F(199412, 1000)
-         and F(52148588934125863, 238357119000000) + error < F(218784, 1000),
-         "offline chromatic and list upper coefficients")
+def verify_printed_tables(chosen, budgets, density_bounds):
+    """Check the more tightly rounded entries printed in the paper."""
+    check(budgets["list"] < F("18.007"), "list schedule displayed envelope")
+    check(budgets["paint"] < F("32.364"), "online schedule displayed envelope")
+    table_limits = {
+        (44, 890): (".00975", ".000210"),
+        (48, 1020): (".00149", ".000080"),
+        (58, 1520): (".00048", ".000008"),
+        (66, 2000): (".00024", ".000001"),
+    }
+    check(density_bounds.keys() == table_limits.keys(), "density row parameters")
+    for window, (bad, requests) in density_bounds.items():
+        bad_limit, request_limit = map(F, table_limits[window])
+        check(bad < bad_limit and requests < request_limit, "row-specific probability bounds")
+    lower_margins = {"C": (40, 38, 2), "L": (45, 41, 6), "P": (73, 72, 10)}
+    for mode, (recursive_order, final_order, R, B) in chosen.items():
+        margins = []
+        ordinary = mode == "C"
+        for rooted, order in ((True, recursive_order), (False, final_order)):
+            t, _, cost, _, x, scale = row(mode, order, rooted)
+            host_cost = 0 if ordinary else extraction(F(t), scale, False)
+            available = R if rooted else B - host_cost
+            margins.append(
+                (
+                    available - (x + 36) * scale,
+                    available - x * scale - extraction(2 * scale, scale, ordinary) - 33 * scale,
+                    available - cost + extraction(F(t), scale, ordinary) - 18 * t,
+                )
+            )
+        check(
+            tuple(int(min(pair)) for pair in zip(*margins)) == lower_margins[mode],
+            "printed integer entry margins",
+        )
+        excess = (1000 + (B + 1000) * exp_upper(-U0)) / (exp_lower(U1 - U0) - exp_upper(-U0))
+        check(excess < F(".000003"), "printed H-1 normalization allowance")
 
 
 def subset_masks(mask):
@@ -420,7 +940,7 @@ def subset_masks(mask):
         yield sub
         if sub == 0:
             break
-        sub = (sub-1) & mask
+        sub = (sub - 1) & mask
 
 
 def popcount(mask):
@@ -430,12 +950,12 @@ def popcount(mask):
 def bits(mask):
     while mask:
         bit = mask & -mask
-        yield bit.bit_length()-1
+        yield bit.bit_length() - 1
         mask ^= bit
 
 
 def adjacency(n, edges):
-    neighbors = [0]*n
+    neighbors = [0] * n
     for i, j in edges:
         neighbors[i] |= 1 << j
         neighbors[j] |= 1 << i
@@ -471,8 +991,11 @@ def paint_game(adj):
     maximal = {}
     for marks in range(1, 1 << n):
         # Painting more compatible vertices weakly improves every later position.
-        maximal[marks] = [s for s in subset_masks(marks) if ind[s] and
-                          all(not ind[s | (1 << i)] for i in bits(marks & ~s))]
+        maximal[marks] = [
+            s
+            for s in subset_masks(marks)
+            if ind[s] and all(not ind[s | (1 << i)] for i in bits(marks & ~s))
+        ]
 
     @lru_cache(maxsize=None)
     def win(tokens):
@@ -484,13 +1007,16 @@ def paint_game(adj):
                 missed = marks & ~chosen
                 if any(tokens[i] == 1 for i in bits(missed)):
                     continue
-                new = tuple(0 if chosen & (1 << i) else t-int(bool(missed & (1 << i)))
-                            for i, t in enumerate(tokens))
+                new = tuple(
+                    0 if chosen & (1 << i) else t - int(bool(missed & (1 << i)))
+                    for i, t in enumerate(tokens)
+                )
                 if win(new):
                     break
             else:
                 return False
         return True
+
     return win
 
 
@@ -508,8 +1034,8 @@ def adaptive_checks():
         unpadded[tuple(observed)] += 1
         observed.extend(tape[4:])
         histogram[tuple(observed[:3])] += 1
-    need(set(histogram.values()) == {16} and len(histogram) == 8, "adaptive iid padding")
-    need(len(set(unpadded.values())) > 1, "conditioning on observed length can bias")
+    check(set(histogram.values()) == {16} and len(histogram) == 8, "adaptive iid padding")
+    check(len(set(unpadded.values())) > 1, "conditioning on observed length can bias")
     # Choosing a single bar after seeing the first coin biases the next eligible
     # mark. If the first is a head, bar it and take the second. Otherwise take
     # the first. A bar fixed before the first coin preserves the fair law.
@@ -517,8 +1043,10 @@ def adaptive_checks():
     for first, second in product(range(2), repeat=2):
         postcoin[second if first else first] += 1
         precoin[second] += 1
-    need(postcoin == {0: 3, 1: 1} and precoin == {0: 2, 1: 2},
-         "one adaptive post-coin bar biases the first eligible observation")
+    check(
+        postcoin == {0: 3, 1: 1} and precoin == {0: 2, 1: 2},
+        "one adaptive post-coin bar biases the first eligible observation",
+    )
 
     # Exact test of the cap construction on a nonuniform fractional sampler.
     distributions = [(F(1, 3), (0, 1, 2, 3)), (F(1, 3), (4, 5)), (F(1, 3), ())]
@@ -528,82 +1056,66 @@ def adaptive_checks():
         if not part:
             mass[()] += prob
         for start in range(0, len(part), cap):
-            mass[part[start:start+cap]] += prob
-    normalization = 1+F(1, K)
+            mass[part[start : start + cap]] += prob
+    normalization = 1 + F(1, K)
     mass[()] += normalization - sum(mass.values())
-    need(all(value >= 0 and len(block) <= cap for block, value in mass.items()), "capped support")
+    check(all(value >= 0 and len(block) <= cap for block, value in mass.items()), "capped support")
     for vertex in range(6):
-        need(sum(value for block, value in mass.items() if vertex in block)/normalization
-             == 1/(r*normalization), "exact capped marginal")
+        check(
+            sum(value for block, value in mass.items() if vertex in block) / normalization
+            == 1 / (r * normalization),
+            "exact capped marginal",
+        )
 
     delta, rp, cap = F(1, 4), 4, 2
-    alpha = 1-(1-delta)/rp
-    theta = delta*alpha/cap
+    alpha = 1 - (1 - delta) / rp
+    theta = delta * alpha / cap
     for weights in product((F(0), F(1, 3), F(1)), repeat=4):
         for counters in product(range(2), repeat=4):
-            old = [w*alpha**(2-c) for w, c in zip(weights, counters)]
-            fresh = [w/alpha for w in old]
-            drift = sum(fresh)-sum(old)
-            mu = sum(fresh)/rp
-            need(drift == (1-delta)*mu, "conditional drift")
-            outcomes = ((F(1, 2), F(0)), (F(1, 4), sum(fresh[:2])),
-                        (F(1, 4), sum(fresh[2:])))
-            upper = sum(prob*ehi(theta*(drift-removed)) for prob, removed in outcomes)
-            need(upper <= 1 and (mu == 0 or upper < 1), "exact interval one-step MGF")
+            old = [w * alpha ** (2 - c) for w, c in zip(weights, counters)]
+            fresh = [w / alpha for w in old]
+            drift = sum(fresh) - sum(old)
+            mu = sum(fresh) / rp
+            check(drift == (1 - delta) * mu, "conditional drift")
+            outcomes = ((F(1, 2), F(0)), (F(1, 4), sum(fresh[:2])), (F(1, 4), sum(fresh[2:])))
+            upper = sum(prob * exp_upper(theta * (drift - removed)) for prob, removed in outcomes)
+            check(upper <= 1 and (mu == 0 or upper < 1), "exact interval one-step MGF")
     # Graduation precedes later painting. Rejection freezes the permanent capital.
     stage, records, painted = [0, 0], [set(), set()], set()
     for selected_stage, exposed, response, legal in (
-            (0, {0, 1}, set(), True), (1, {0, 1}, {0}, True), (2, {1}, set(), False)):
+        (0, {0, 1}, set(), True),
+        (1, {0, 1}, {0}, True),
+        (2, {1}, set(), False),
+    ):
         if not legal:
             break
         for v in exposed:
-            need(stage[v] == selected_stage and v not in painted, "reached stage")
+            check(stage[v] == selected_stage and v not in painted, "reached stage")
             if v in response:
                 painted.add(v)
             else:
                 records[selected_stage].add(v)
                 stage[v] += 1
-    need(records == [{0, 1}, {1}] and painted == {0}, "permanent records at abort")
+    check(records == [{0, 1}, {1}] and painted == {0}, "permanent records at abort")
 
     for p in (F(1, 2), F(1, 7), F(3, 5)):
         for q in range(1, 10):
-            b = q-1
+            b = q - 1
 
             def future(left, current):
-                return sum(comb(left, i)*p**i*(1-p)**(left-i)*
-                           F(current+i, current+i+1) for i in range(left+1))
+                return sum(
+                    comb(left, i) * p**i * (1 - p) ** (left - i) * F(current + i, current + i + 1)
+                    for i in range(left + 1)
+                )
 
-            need(future(b, 0) == 1-(1-(1-p)**q)/(q*p), "allocation exact mean")
+            check(future(b, 0) == 1 - (1 - (1 - p) ** q) / (q * p), "allocation exact mean")
             for j in range(b):
-                for hits in range(j+1):
-                    f0, f1 = future(b-j-1, hits), future(b-j-1, hits+1)
-                    need(0 <= f1-f0 <= 1 and future(b-j, hits) == f0+p*(f1-f0),
-                         "predictable overlap update")
-
-    # Representative scales. Only ln(2) needs evaluation; its artanh series is positive.
-    log2_lo = 2*sum(F(1, (2*i+1)*3**(2*i+1)) for i in range(70))
-    log2_hi = log2_lo + 2*F(1, 141*3**141)/(1-F(1, 9))
-    for exponent in (203, 213, 2165, 2200, 10001):
-        h = 1 << exponent
-        u_lo, u_hi = exponent*log2_lo, exponent*log2_hi
-        lo_r, hi_r = h/(10**5*u_hi), h/(10**5*u_lo)
-        nlist = []
-        j, r = 0, F(2*h)
-        while r > hi_r:
-            d = 128 * 64**j
-            need(d == 1 << (7+6*j), "local prime-power schedule")
-            q, k = d*d+d+1, 12*(d+1)*h
-            nu = ceil(F(h, q))
-            need(2*(d+1)*nu <= F(51, 100)*r/64, "actual rounded model")
-            need(F(k)/r <= 774*64**(2*j) and q <= 16641*64**(2*j), "actual plane bounds")
-            nlist.append(ceil(F(1001, 999)*r*(F(27, 2)+F(42, 5)*j)))
-            j += 1
-            r /= 64
-        need(r <= lo_r and len(nlist)+1 <= u_lo, "unambiguous cleanup transition")
-        nlist.append(ceil(F(h, 50000)))
-        roots = [sqrt_interval(n)[1] for n in nlist]
-        cost = sum(ceil(F(1001, 1000)*x*sum(roots)) for x in roots)
-        need(cost < F(38177, 1000)*h, "integer schedule incl. all windows")
+                for hits in range(j + 1):
+                    f0, f1 = future(b - j - 1, hits), future(b - j - 1, hits + 1)
+                    check(
+                        0 <= f1 - f0 <= 1 and future(b - j, hits) == f0 + p * (f1 - f0),
+                        "predictable overlap update",
+                    )
 
     # Verify one actual local field, GF(2^7) with modulus X^7+X+1.
     def field_product(x, y):
@@ -616,61 +1128,70 @@ def adaptive_checks():
                 x ^= 131
             y >>= 1
         return result
+
     for slope in range(1, 128):
-        need(len({field_product(slope, x) for x in range(128)}) == 128,
-             "nonzero slopes in the order-128 plane")
+        check(
+            len({field_product(slope, x) for x in range(128)}) == 128,
+            "nonzero slopes in the order-128 plane",
+        )
 
 
 def finite_template_arithmetic():
     for k in range(1, 257):
-        c = (k+1)//2-1
-        charge = 2*k+c
-        need(2*charge < 5*k and 4*k-2 < 4*k-1, "strict extraction loss")
-        for ell in range(2*k+1):
-            if ell+c < k-1:
-                triangle = (ell+c+1)*(ell+c+2)//2
-                need(2*triangle > (ell+F(k, 2))**2 >= 2*k*ell, "prefix triangle")
+        c = (k + 1) // 2 - 1
+        charge = 2 * k + c
+        check(2 * charge < 5 * k and 4 * k - 2 < 4 * k - 1, "strict extraction loss")
+        for ell in range(2 * k + 1):
+            if ell + c < k - 1:
+                triangle = (ell + c + 1) * (ell + c + 2) // 2
+                check(2 * triangle > (ell + F(k, 2)) ** 2 >= 2 * k * ell, "prefix triangle")
     for k in range(1, 5):
-        c = (k+1)//2-1
+        c = (k + 1) // 2 - 1
         for raw in product(range(k), repeat=5):
-            ordered = sorted(raw, reverse=True)+[0]
+            ordered = sorted(raw, reverse=True) + [0]
             ell = ceil(F(sum(raw), k))
-            j = next(j for j in range(6) if ordered[j]+j <= ell+c)
-            need(j<=ell+c and (k-1)+(2*k-ell)+j-1 < 4*k-1,
-                 "actual prefix and allowed misses")
+            j = next(j for j in range(6) if ordered[j] + j <= ell + c)
+            check(
+                j <= ell + c and (k - 1) + (2 * k - ell) + j - 1 < 4 * k - 1,
+                "actual prefix and allowed misses",
+            )
     # Test the integral and discrete optimal-prefix certificate at nonintegral kinks.
     for k, h in ((6, 4), (7, 2), (8, 3)):
         for sigma in (9, 20, 51):
-            a = F(sigma, 2*(sigma-1))
-            d = a*a/(2*(1-a))
-            kink = a*h/(1-a)
-            area = kink*kink/2+a*(k*k-kink*kink)/2 + a*h*(k-kink)
-            mean = a*k/2+a*h-d*h*h/k
-            need(area == k*mean and 0 < kink < k, "prefix integral")
-            for raw in combinations(range(k+4), 4):
+            a = F(sigma, 2 * (sigma - 1))
+            d = a * a / (2 * (1 - a))
+            kink = a * h / (1 - a)
+            area = kink * kink / 2 + a * (k * k - kink * kink) / 2 + a * h * (k - kink)
+            mean = a * k / 2 + a * h - d * h * h / k
+            check(area == k * mean and 0 < kink < k, "prefix integral")
+            for raw in combinations(range(k + 4), 4):
                 # Stars and bars bijection onto nondecreasing values in [0,k].
-                b = sorted((value-i for i, value in enumerate(raw)), reverse=True)
+                b = sorted((value - i for i, value in enumerate(raw)), reverse=True)
                 if b[0] == k:
                     continue
                 ell = F(sum(b), k)
                 b.append(0)
-                need(any(b[j]+min(j, a*(j+h)) <= ell+mean for j in range(5)),
-                     "reserved-prefix witness")
+                check(
+                    any(b[j] + min(j, a * (j + h)) <= ell + mean for j in range(5)),
+                    "reserved-prefix witness",
+                )
     for s in range(1, 51):
-        palette = max(2*s+1, 3*s-1)
+        palette = max(2 * s + 1, 3 * s - 1)
         for b in range(s):
-            max_originals = (2*s*s-b)//s
-            need(b+max_originals < palette, "all original constraints for promotions")
+            max_originals = (2 * s * s - b) // s
+            check(b + max_originals < palette, "all original constraints for promotions")
         if s >= 2:
-            need(palette == 3*(s+1)-4, "cluster palette")
+            check(palette == 3 * (s + 1) - 4, "cluster palette")
     for t in range(2, 301):
-        p = t+1
-        direct = max(3*t+2, ceil(F(31*p, 2))-3)
-        split = 15*p+11
-        need(direct >= F(31*p, 2)-3 and direct >= 3*t+2, "BKMM threshold")
-        need(split == (p-3)+14*p+14 and split >= max(3*t+1, F(27*p, 2)),
-             "two treewidth ranges at a common connectivity")
-        need(3*min(direct, split)-4 <= 45*t+74, "uniform clustered palette")
+        p = t + 1
+        direct = max(3 * t + 2, ceil(F(31 * p, 2)) - 3)
+        split = 15 * p + 11
+        check(direct >= F(31 * p, 2) - 3 and direct >= 3 * t + 2, "BKMM threshold")
+        check(
+            split == (p - 3) + 14 * p + 14 and split >= max(3 * t + 1, F(27 * p, 2)),
+            "two treewidth ranges at a common connectivity",
+        )
+        check(3 * min(direct, split) - 4 <= 45 * t + 74, "uniform clustered palette")
 
 
 def finite_interfaces():
@@ -693,17 +1214,18 @@ def finite_interfaces():
                     remote_needed = True
                     continue
                 fixed_second = remote | (first & sep)
-                need(independent(adj, fixed_second), "separator oracle agreement")
+                check(independent(adj, fixed_second), "separator oracle agreement")
                 for extra in subset_masks(right & ~remote):
                     if independent(adj, fixed_second | extra):
-                        need(independent(adj, first | remote | extra), "merged independent set")
+                        check(independent(adj, first | remote | extra), "merged independent set")
                         merged += 1
-    need(remote_needed and merged > 1000, "actual separator branches")
+    check(remote_needed and merged > 1000, "actual separator branches")
 
     # X={0,1}, ordinary Y={2}, reserved Y={3}, monitored R={4}, ordinary R={5}.
     # Enumerate all marks, both coin values and all legal X responses.
-    adj = adjacency(6, [(0, 1), (0, 3), (0, 4), (1, 4), (0, 5),
-                        (0, 2), (2, 3), (3, 4), (2, 5), (4, 5)])
+    adj = adjacency(
+        6, [(0, 1), (0, 3), (0, 4), (1, 4), (0, 5), (0, 2), (2, 3), (3, 4), (2, 5), (4, 5)]
+    )
     for marked in subset_masks(63):
         for coin in (0, 1):
             for picked in subset_masks((marked & 3) if coin else 0):
@@ -715,20 +1237,20 @@ def finite_interfaces():
                     if (marked >> i) & 1 and not (adj[i] & picked):
                         picked |= 1 << i
                 blocked = neighbors_of(adj, picked)
-                need(coin or not (blocked & 16), "all monitored neighbors paint on heads")
+                check(coin or not (blocked & 16), "all monitored neighbors paint on heads")
                 residual = marked & 48 & ~blocked
                 for response in subset_masks(residual):
                     if independent(adj, response):
-                        need(independent(adj, response | picked), "strong-deletion union")
+                        check(independent(adj, response | picked), "strong-deletion union")
 
     # Binomial high/low counts with a predictable oracle, exact finite distribution.
     p, tokens, q = F(3, 8), 8, 2
     two_sided = F(0)
     for tape in product((0, 1), repeat=tokens):
         heads = sum(tape)
-        if q <= heads <= 2*q:
-            two_sided += p**heads*(1-p)**(tokens-heads)
-    need(F(0)<two_sided<1 and p == F(3, 2)*q/tokens, "finite round-splitting event")
+        if q <= heads <= 2 * q:
+            two_sided += p**heads * (1 - p) ** (tokens - heads)
+    check(F(0) < two_sided < 1 and p == F(3, 2) * q / tokens, "finite round-splitting event")
 
 
 def finite_games():
@@ -738,10 +1260,12 @@ def finite_games():
         edges = [edge for i, edge in enumerate(pairs) if (mask >> i) & 1]
         adj = adjacency(4, edges)
         play = paint_game(adj)
-        z = next(k for k in range(1, 5) if play((k,)*4))
+        z = next(k for k in range(1, 5) if play((k,) * 4))
         counts[z] += 1
-        dens = max(F(sum(1 for a, b in edges if ((sub >> a) & (sub >> b) & 1)),
-                     popcount(sub)) for sub in range(1, 16))
+        dens = max(
+            F(sum(1 for a, b in edges if ((sub >> a) & (sub >> b) & 1)), popcount(sub))
+            for sub in range(1, 16)
+        )
         min_out = 4
         best_at = 5
         for orient in range(1 << len(edges)):
@@ -749,23 +1273,26 @@ def finite_games():
             maximum = max(sum(tail == v for tail, _ in arcs) for v in range(4))
             min_out = min(min_out, maximum)
             parity = 0
-            for chosen in subset_masks((1 << len(arcs))-1):
-                balance = [0]*4
+            for chosen in subset_masks((1 << len(arcs)) - 1):
+                balance = [0] * 4
                 for i in bits(chosen):
                     tail, head = arcs[i]
                     balance[tail] -= 1
                     balance[head] += 1
                 if not any(balance):
-                    parity += (-1)**popcount(chosen)
+                    parity += (-1) ** popcount(chosen)
             if parity:
-                best_at = min(best_at, maximum+1)
-        need(min_out == ceil(dens) and best_at >= 1+min_out, "Hakimi and AT")
-        need(z <= best_at, "four-vertex paint game")
-    need(sum(counts.values()) == 64 and counts[1] == counts[4] == 1, "game census")
+                best_at = min(best_at, maximum + 1)
+        check(min_out == ceil(dens) and best_at >= 1 + min_out, "Hakimi and AT")
+        check(z <= best_at, "four-vertex paint game")
+    check(sum(counts.values()) == 64 and counts[1] == counts[4] == 1, "game census")
     for parts in (2, 3):
-        edges = [(i, j) for i, j in combinations(range(2*parts), 2) if i//2 != j//2]
-        play = paint_game(adjacency(2*parts, edges))
-        need(play((parts,)*(2*parts)) and not play((parts-1,)*(2*parts)), "online prefix graph")
+        edges = [(i, j) for i, j in combinations(range(2 * parts), 2) if i // 2 != j // 2]
+        play = paint_game(adjacency(2 * parts, edges))
+        check(
+            play((parts,) * (2 * parts)) and not play((parts - 1,) * (2 * parts)),
+            "online prefix graph",
+        )
     return counts
 
 
@@ -786,11 +1313,12 @@ def finite_flows():
                 else:
                     for nxt in bits(adj[path[-1]]):
                         if nxt not in path and nxt not in starts:
-                            yield from grow(path+(nxt,))
+                            yield from grow(path + (nxt,))
+
             return list(grow((start,)))
 
         wp = paths(0)
-        cp = paths(1)+paths(2)
+        cp = paths(1) + paths(2)
         for first in wp:
             if len(first) != min(map(len, wp)):
                 continue
@@ -814,18 +1342,23 @@ def finite_flows():
                 exceptions = {v for v in inside if any(adj[c] & (1 << v) for c in unused)}
                 if len(exceptions) > 1:
                     continue
-                if any(sum((v in charged_set) and bool(adj[x] & (1 << v)) for v in path)>3
-                       for x in set(range(7))-zero-active-{1, 2} for path in pair):
+                if any(
+                    sum((v in charged_set) and bool(adj[x] & (1 << v)) for v in path) > 3
+                    for x in set(range(7)) - zero - active - {1, 2}
+                    for path in pair
+                ):
                     continue
                 allowed = sum(1 << v for v in inside)
-                if any(sum(1 for a, b in edges if (sub >> a) & (sub >> b) & 1)>popcount(sub)
-                       for sub in subset_masks(allowed)):
+                if any(
+                    sum(1 for a, b in edges if (sub >> a) & (sub >> b) & 1) > popcount(sub)
+                    for sub in subset_masks(allowed)
+                ):
                     continue
                 valid = True
                 break
-            need(valid, "minimum mixed system with weighted phase bound")
+            check(valid, "minimum mixed system with weighted phase bound")
             examined += 1
-    need(examined >= 256, "flow census nonvacuous")
+    check(examined >= 256, "flow census nonvacuous")
     return examined
 
 
@@ -835,15 +1368,19 @@ def finite_covers():
     matchings = []
     for mask in range(16):
         matching = {possible[i] for i in bits(mask)}
-        if (len({a for a, _ in matching}) == len(matching) ==
-                len({b for _, b in matching})):
+        if len({a for a, _ in matching}) == len(matching) == len({b for _, b in matching}):
             matchings.append(matching)
     cycle = [(0, 1), (1, 2), (2, 3), (3, 0)]
     bad = 0
     for choices in product(matchings, repeat=4):
+
         def conflicts(labels):
-            return [(a, b) for (a, b), matches in zip(cycle, choices)
-                    if (labels[a], labels[b]) in matches]
+            return [
+                (a, b)
+                for (a, b), matches in zip(cycle, choices)
+                if (labels[a], labels[b]) in matches
+            ]
+
         proper = False
         defect_one = False
         for labels in product((0, 1), repeat=4):
@@ -853,48 +1390,52 @@ def finite_covers():
             if all(sum(v in edge for edge in cl) <= 1 for v in range(4)):
                 defect_one = True
         bad += not proper
-        need(defect_one, "partial binary correspondence cover")
-    need(len(matchings) == 7 and bad == 8, "all 2401 covers and twisted cycle obstruction")
+        check(defect_one, "partial binary correspondence cover")
+    check(len(matchings) == 7 and bad == 8, "all 2401 covers and twisted cycle obstruction")
 
     # A neighbor forbids at most one local label, with -1 for no matched label.
     for k in range(2, 6):
-        for ell in range(k, k+3):
-            d = ell-k+1
+        for ell in range(k, k + 3):
+            d = ell - k + 1
+
             # Distinct local states up to permuting neighbors, including unused degree.
             def sorted_states(length, minimum=-1):
                 if not length:
                     yield ()
                 else:
                     for first in range(minimum, k):
-                        for tail in sorted_states(length-1, first):
-                            yield (first,)+tail
+                        for tail in sorted_states(length - 1, first):
+                            yield (first,) + tail
+
             for state in sorted_states(ell):
-                if state.count(0) == d+1:
-                    need(any(i not in state for i in range(1, k)), "light-edge recoloring")
+                if state.count(0) == d + 1:
+                    check(any(i not in state for i in range(1, k)), "light-edge recoloring")
 
     def cone(level, defect):
         if level == 1:
             return 1, []
-        n, child = cone(level-1, defect)
-        order = 1+(defect+1)*n
+        n, child = cone(level - 1, defect)
+        order = 1 + (defect + 1) * n
         edges = [(0, v) for v in range(1, order)]
-        for j in range(defect+1):
-            offset = 1+j*n
-            edges.extend((a+offset, b+offset) for a, b in child)
+        for j in range(defect + 1):
+            offset = 1 + j * n
+            edges.extend((a + offset, b + offset) for a, b in child)
         return order, edges
 
     for level, d in ((2, 3), (3, 1), (3, 2), (4, 0)):
         n, edges = cone(level, d)
         adj = adjacency(n, edges)
-        for lab in product(range(level-1), repeat=n):
-            need(any(sum(lab[w] == lab[v] for w in bits(adj[v])) > d for v in range(n)),
-                 "identity-cover sharpness")
+        for lab in product(range(level - 1), repeat=n):
+            check(
+                any(sum(lab[w] == lab[v] for w in bits(adj[v])) > d for v in range(n)),
+                "identity-cover sharpness",
+            )
     # Every sufficiently large arithmetic instance uses the s>=2 branch with large side 1.
     for t in range(2, 20):
-        for bound in (4*t, 60*(t+1)):
-            ell = ((bound-t)*bound)//2+bound
-            need(ell >= t and ell-(ell-t+2) == t-2, "explicit defect bound")
-    return len(matchings)**4
+        for bound in (4 * t, 60 * (t + 1)):
+            ell = ((bound - t) * bound) // 2 + bound
+            check(ell >= t and ell - (ell - t + 2) == t - 2, "explicit defect bound")
+    return len(matchings) ** 4
 
 
 def proper_template_example():
@@ -905,10 +1446,11 @@ def proper_template_example():
     k, palette = 3, 11
     separator = {0, 1}
     prescribed = {2: 0, 5: 0}
-    original_bans = {v: ({7, 8} if v in separator else {9})
-                     for v in (left | right)-prescribed.keys()}
-    need(8 > 2*k and len(separator) < k and palette == 4*k-1, "proper template instance")
-    need(k*len(prescribed)+sum(map(len, original_bans.values())) <= 2*k*k, "template cost")
+    original_bans = {
+        v: ({7, 8} if v in separator else {9}) for v in (left | right) - prescribed.keys()
+    }
+    check(8 > 2 * k and len(separator) < k and palette == 4 * k - 1, "proper template instance")
+    check(k * len(prescribed) + sum(map(len, original_bans.values())) <= 2 * k * k, "template cost")
     cases = 0
     promotion_sizes = set()
     for code in range(512):
@@ -916,9 +1458,9 @@ def proper_template_example():
         # matchings as well as perfect ones. Exercise a missing prescribed pair.
         matches = {}
         for i, (v, w) in enumerate(edges):
-            shift = ((code >> (i % 9)) + 2*i) % palette
-            omitted = 0 if code & (1 << ((i+1) % 9)) else -1
-            matches[v, w] = {(a, (a+shift) % palette) for a in range(palette) if a != omitted}
+            shift = ((code >> (i % 9)) + 2 * i) % palette
+            omitted = 0 if code & (1 << ((i + 1) % 9)) else -1
+            matches[v, w] = {(a, (a + shift) % palette) for a in range(palette) if a != omitted}
 
         def at(v, w, label):
             if v < w:
@@ -937,37 +1479,44 @@ def proper_template_example():
         first = {2: prescribed[2]}
         for v in sorted(promoted):
             first[v] = color(v, first, enlarged[v])
-        for v in sorted(left-first.keys()):
+        for v in sorted(left - first.keys()):
             first[v] = color(v, first, enlarged.get(v, original_bans[v]))
         second = {0: first[0], 1: first[1], 5: prescribed[5]}
-        for v in sorted(right-second.keys()):
+        for v in sorted(right - second.keys()):
             second[v] = color(v, second, original_bans[v])
         result = {**first, **second}
-        need(all(result[v] == val for v, val in prescribed.items()), "proper prescriptions")
-        need(all(result[v] not in bans for v, bans in original_bans.items()), "proper bans")
-        need(all((result[v], result[w]) not in matches[v, w] for v, w in edges),
-             "proper two-side transversal")
+        check(all(result[v] == val for v, val in prescribed.items()), "proper prescriptions")
+        check(all(result[v] not in bans for v, bans in original_bans.items()), "proper bans")
+        check(
+            all((result[v], result[w]) not in matches[v, w] for v, w in edges),
+            "proper two-side transversal",
+        )
         cases += 1
-    need(promotion_sizes == {0, 1, 2}, "all proper promotion counts attained")
+    check(promotion_sizes == {0, 1, 2}, "all proper promotion counts attained")
 
     # A vertex-sum of two K8s has paint and DP numbers exactly 8 by the all-
     # identity cover and clique lower bounds, and the seven-degeneracy order.
     # This exercises the extraction interface at the nonvacuous entry z=4k.
     pieces = (set(range(8)), {0, *range(8, 15)})
     graph = adjacency(15, set().union(*(set(combinations(sorted(c), 2)) for c in pieces)))
-    remaining = (1 << 15)-1
+    remaining = (1 << 15) - 1
     degeneracy = 0
     while remaining:
         v = min(bits(remaining), key=lambda w: popcount(graph[w] & remaining))
         degeneracy = max(degeneracy, popcount(graph[v] & remaining))
         remaining ^= 1 << v
-    need(degeneracy == 7 and len(list(component_masks(graph, ((1 << 15)-1) ^ 1))) == 2,
-         "actual cut and matching upper/lower bounds")
+    check(
+        degeneracy == 7 and len(list(component_masks(graph, ((1 << 15) - 1) ^ 1))) == 2,
+        "actual cut and matching upper/lower bounds",
+    )
     for piece in pieces:
         mask = sum(1 << v for v in piece)
-        need(all(popcount(graph[v] & mask) == 7 for v in piece), "induced clique witness")
-        need(all(len(list(component_masks(graph, mask ^ (1 << v)))) == 1 for v in piece)
-             and 8 >= 8-2*2-ceil(F(2, 2))+1, "proper extraction witness")
+        check(all(popcount(graph[v] & mask) == 7 for v in piece), "induced clique witness")
+        check(
+            all(len(list(component_masks(graph, mask ^ (1 << v)))) == 1 for v in piece)
+            and 8 >= 8 - 2 * 2 - ceil(F(2, 2)) + 1,
+            "proper extraction witness",
+        )
     return cases
 
 
@@ -987,7 +1536,7 @@ def cluster_example():
             if edge not in shifts:
                 return set()
             shift = shifts[edge]
-            return {(label+(shift if w < v else -shift)) % palette}
+            return {(label + (shift if w < v else -shift)) % palette}
 
         def avoid(v, prescribed, bans):
             excluded = set(bans)
@@ -1003,24 +1552,24 @@ def cluster_example():
         for v in promoted:
             first[v] = avoid(v, a, banned[v])  # other promotions need not be excluded
         first_fixed = dict(first)
-        for v in sorted(cliques[0]-first_fixed.keys()):
+        for v in sorted(cliques[0] - first_fixed.keys()):
             first[v] = avoid(v, first_fixed, enlarged.get(v, banned[v]))
         second_fixed = {0: first[0], 1: first[1], 4: a[4]}
         combined = dict(first)
         combined[4] = a[4]
         combined[5] = avoid(5, second_fixed, banned[5])
-        bad_edges = [(v, w) for v, w in edges
-                     if combined[v] in forbidden_at(v, w, combined[w])]
-        need(all(combined[v] not in bans for v, bans in banned.items()), "original bans")
-        need(all((v in a) == (w in a) for v, w in bad_edges), "prescribed boundary")
+        bad_edges = [(v, w) for v, w in edges if combined[v] in forbidden_at(v, w, combined[w])]
+        check(all(combined[v] not in bans for v, bans in banned.items()), "original bans")
+        check(all((v in a) == (w in a) for v, w in bad_edges), "prescribed boundary")
         conflict_graph = adjacency(6, bad_edges)
         free = 63 & ~sum(1 << v for v in a)
-        need(max(popcount(c) for c in component_masks(conflict_graph, free)) <= 4,
-             "clustered merge")
+        check(
+            max(popcount(c) for c in component_masks(conflict_graph, free)) <= 4, "clustered merge"
+        )
         if len(promoted) == 2 and (0, 1) in bad_edges:
             promotion_conflict_seen = True
         checks += 1
-    need(promotion_conflict_seen and not independent(adj, 3), "conflicting promotions exercised")
+    check(promotion_conflict_seen and not independent(adj, 3), "conflicting promotions exercised")
     return checks
 
 
@@ -1034,53 +1583,80 @@ def run(name, function):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--json", type=Path, metavar="PATH",
-                        help="write the deterministic verification summary to PATH")
+    parser.add_argument(
+        "--json",
+        type=Path,
+        metavar="PATH",
+        default=Path(__file__).resolve().parents[1] / "verification_summary.json",
+        help="output file (defaults to verification_summary.json beside main.tex)",
+    )
     args = parser.parse_args()
     CHECKS.clear()
-    run("thinning, MGF slack, windows and infinite stage envelopes", analytic_local)
-    run("strong deletion and reserved-prefix tails", analytic_deletion)
-    run("districts, augmentations and history size", analytic_structure)
-    leading = run("separation trees, planes and capacities", analytic_weaving)
-    run("finite extremal crossover", lambda: finite_crossover(leading))
-    run("predictable tapes, sampler, potential and actual schedules", adaptive_checks)
-    run("ordinary and reserved prefix arithmetic", finite_template_arithmetic)
-    run("separator and strong-deletion round interfaces", finite_interfaces)
-    games = run("exact painting games, orientations and parity", finite_games)
-    flows = run("minimum-weight path systems", finite_flows)
+    budgets = run("list and painting schedules", local_schedules)
+    run("density reduction, deletion and routing estimates", routing_estimates)
+    density_bounds = run("finite density windows", finite_density)
+    run("finite planes and integral label loads", designs)
+    run("lexicographic separation and frozen carriers", separation_states)
+    mixed = run("weighted augmentation on finite graphs", finite_paths)
+    run("integral ownership", ownership)
+    run("unused start in a mixed linkage", unused_start_example)
+    run("completed clique model", completed_model)
+    run("four-vertex lists and painting games", finite_list_games)
+    run("reserved-prefix area and discrete budget", reserved_prefix)
+    chosen = run("plane recurrence and entry conditions", verify_plane_grid)
+    run("exact coefficients and normalization", lambda: verify_targets(chosen))
+    three_tier_checks = sum(CHECKS.values())
+
+    run(
+        "displayed numerical envelopes and margins",
+        lambda: verify_printed_tables(chosen, budgets, density_bounds),
+    )
+    run("reserved-prefix tail bounds", prefix_tail_bounds)
+    run("predictable trials, capped samples and overlap", adaptive_checks)
+    run("template and reserved-prefix arithmetic", finite_template_arithmetic)
+    run("separator and deletion round interfaces", finite_interfaces)
+    games = run("painting, orientation and parity", finite_games)
+    paths = run("minimum-cost path systems", finite_flows)
     covers = run("partial DP covers, light edges and sharpness", finite_covers)
-    proper_covers = run("proper DP separator extensions and extraction", proper_template_example)
-    merged_covers = run("clustered correspondence separator extensions", cluster_example)
-    run("offline numerical comparison", historical_constants)
-    print("Local coefficient 38.177 for ln(H) >= 140; all-order small-graph coefficient 57.")
-    print(f"Global leading coefficient {leading}; uniform coefficient {F(15793, 40)}.")
-    print(f"Finite witnesses: {sum(games.values())} four-vertex games, {flows} path systems,")
-    print(f"  {covers} binary cycle covers, {proper_covers} proper and {merged_covers} clustered merges.")
+    proper = run("proper DP separator extensions and extraction", proper_template_example)
+    clustered = run("clustered correspondence separator extensions", cluster_example)
+    names = {"C": "ordinary", "L": "list", "P": "paint"}
+    uniform = {"C": "99.417", "L": "114.047", "P": "154.150"}
+    bounds = {}
+    for mode, (recursive, final, coefficient, leading) in chosen.items():
+        bounds[names[mode]] = {
+            "recursive_plane": recursive,
+            "top_plane": final,
+            "rooted_leading": str(coefficient),
+            "large_order_leading": str(leading),
+            "uniform_per_hadwiger_number": uniform[mode],
+        }
     summary = {
-        "status": "passed",
+        "bounds": bounds,
+        "small_graph": {
+            "log_threshold": U0,
+            "order_exponent": "6/5",
+            "list_per_excluded_order": "18.01",
+            "paint_per_excluded_order": "32.37",
+        },
+        "density_windows": [list(pair) for pair in sorted(density_bounds)],
         "checks_by_section": dict(CHECKS),
         "total_checks": sum(CHECKS.values()),
-        "bounds": {
-            "paint_number_per_hadwiger_number": str(F(15793, 40)),
-            "large_order_leading_coefficient": str(leading),
-            "small_graph_per_excluded_order": "38.177",
-            "small_graph_log_threshold": 140,
-            "uniform_small_graph_per_hadwiger_number": 57,
-        },
+        "three_tier_checks": three_tier_checks,
         "examples": {
-            "labeled_graphs_on_four_vertices_by_paint_number": {
-                str(k): count for k, count in games.items()
-            },
-            "minimum_cost_path_instances": flows,
+            "plane_order_combinations": 84,
+            "mixed_path_instances": mixed,
+            "minimum_cost_path_instances": paths,
             "binary_cycle_covers": covers,
-            "proper_separator_extensions": proper_covers,
-            "clustered_separator_extensions": merged_covers,
+            "proper_separator_extensions": proper,
+            "clustered_separator_extensions": clustered,
+            "labeled_four_vertex_graphs_by_paint_number": dict(games),
         },
-        "scope": "Exact arithmetic and finite examples. Universal statements have analytic proofs.",
+        "scope": "Exact numerical bounds and finite examples. General graph and game arguments are analytic.",
+        "status": "passed",
     }
-    if args.json:
-        args.json.write_bytes((json.dumps(summary, indent=2, sort_keys=True) + "\n").encode("utf-8"))
-    print("PASS  All arithmetic certificates and finite checks.")
+    args.json.write_bytes((json.dumps(summary, indent=2, sort_keys=True) + "\n").encode("ascii"))
+    print(f"PASS  {three_tier_checks} three-tier checks; {sum(CHECKS.values())} checks in total.")
 
 
 if __name__ == "__main__":
