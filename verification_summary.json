@@ -1,0 +1,40 @@
+{
+  "bounds": {
+    "large_order_leading_coefficient": "2566361/6500",
+    "paint_number_per_hadwiger_number": "15793/40",
+    "small_graph_log_threshold": 140,
+    "small_graph_per_excluded_order": "38.177",
+    "uniform_small_graph_per_hadwiger_number": 57
+  },
+  "checks_by_section": {
+    "clustered correspondence separator extensions": 6145,
+    "districts, augmentations and history size": 30,
+    "exact painting games, orientations and parity": 131,
+    "finite extremal crossover": 19,
+    "minimum-weight path systems": 577,
+    "offline numerical comparison": 3,
+    "ordinary and reserved prefix arithmetic": 22168,
+    "partial DP covers, light edges and sharpness": 10987,
+    "predictable tapes, sampler, potential and actual schedules": 3209,
+    "proper DP separator extensions and extraction": 1544,
+    "separation trees, planes and capacities": 542,
+    "separator and strong-deletion round interfaces": 22878,
+    "strong deletion and reserved-prefix tails": 24,
+    "thinning, MGF slack, windows and infinite stage envelopes": 117
+  },
+  "examples": {
+    "binary_cycle_covers": 2401,
+    "clustered_separator_extensions": 2048,
+    "labeled_graphs_on_four_vertices_by_paint_number": {
+      "1": 1,
+      "2": 40,
+      "3": 22,
+      "4": 1
+    },
+    "minimum_cost_path_instances": 576,
+    "proper_separator_extensions": 512
+  },
+  "scope": "Exact arithmetic and finite examples. Universal statements have analytic proofs.",
+  "status": "passed",
+  "total_checks": 68374
+}

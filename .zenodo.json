@@ -1,0 +1,73 @@
+{
+  "metadata": {
+    "title": "Linear paintability and improper correspondence coloring for graphs with excluded clique minors",
+    "creators": [
+      {
+        "person_or_org": {
+          "type": "personal",
+          "name": "Peng, Qian",
+          "given_name": "Qian",
+          "family_name": "Peng",
+          "identifiers": [
+            {
+              "scheme": "orcid",
+              "identifier": "0009-0009-2486-2485"
+            }
+          ]
+        },
+        "affiliations": []
+      },
+      {
+        "person_or_org": {
+          "type": "personal",
+          "name": "Wu, Peiwei",
+          "given_name": "Peiwei",
+          "family_name": "Wu",
+          "identifiers": [
+            {
+              "scheme": "orcid",
+              "identifier": "0009-0008-3096-1669"
+            }
+          ]
+        },
+        "affiliations": []
+      }
+    ],
+    "publication_date": "2026-12-10",
+    "version": "1.0.0",
+    "resource_type": {
+      "id": "publication-preprint"
+    },
+    "publisher": "Zenodo",
+    "rights": [
+      {
+        "id": "cc-by-4.0"
+      }
+    ],
+    "languages": [
+      {
+        "id": "eng"
+      }
+    ],
+    "description": "<p>The paint number of a finite simple graph is at most 394.825 times its Hadwiger number h. For graphs excluding K<sub>H</sub> on at most H<sup>6/5</sup> vertices the upper bound is 38.177H when ln H ≥ 140. Every nonempty graph of order at most h<sup>6/5</sup> is 57h-paintable. Permanent graduation records in an adaptive painting game yield an exponential moment bound. Projective-plane incidence and disjoint linkages assemble the resulting local clique models.</p><p>Among graphs excluding K<sub>t+1</sub>, the extremal paint number grows linearly in t, while the extremal Alon–Tarsi number has order t√(ln t). At parameter value z ≥ 4k, both painting and proper correspondence coloring admit an induced k-connected subgraph of parameter at least z − 2k − ⌈k/2⌉ + 1. For every t-fold correspondence cover of a graph excluding K<sub>t+1</sub>, bounded defect is possible with the optimal palette t. For t ≥ 2, a palette of 45t + 74 suffices for bounded clustering.</p>",
+    "subjects": [
+      {
+        "subject": "Graph minors"
+      },
+      {
+        "subject": "Online list coloring"
+      },
+      {
+        "subject": "Correspondence coloring"
+      },
+      {
+        "subject": "Hadwiger number"
+      }
+    ]
+  },
+  "files": {
+    "enabled": true,
+    "default_preview": "linear_paintability_hadwiger.pdf"
+  }
+}
+
